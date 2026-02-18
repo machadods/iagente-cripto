@@ -1,0 +1,10 @@
+{
+  "bitcoin": {
+    "quantity": 0.015,
+    "currency": "brl"
+  },
+  "solana": {
+    "quantity": 1.9,
+    "currency": "brl"
+  }
+}
