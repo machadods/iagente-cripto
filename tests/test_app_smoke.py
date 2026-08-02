@@ -100,12 +100,16 @@ class TestRender:
         app = run()
         assert not app.exception, [str(e) for e in app.exception]
 
-    def test_renderiza_as_cinco_abas(self, sem_rede, com_carteira):
+    def test_renderiza_as_abas(self, sem_rede, com_carteira):
         app = run()
         rotulos = [t.label for t in app.tabs]
-        # "Oportunidades" virou "Sinal": o backtest walk-forward não sustentou
-        # a promessa de previsão que o nome antigo fazia.
-        assert rotulos == ["Carteira", "Risco", "Notícias", "Sinal", "Chat"]
+        # A aba "Sinal" (ex-"Oportunidades") saiu: o backtest walk-forward
+        # mediu o score como anti-preditivo. Entraram Transacoes e Comparacao.
+        assert rotulos == [
+            "Carteira", "Transações", "Risco", "Comparação", "Notícias", "Chat"
+        ]
+        assert "Sinal" not in rotulos
+        assert "Oportunidades" not in rotulos
 
     def test_titulo(self, sem_rede, com_carteira):
         assert "IACrypto" in run().title[0].value
@@ -148,7 +152,8 @@ class TestIntegridadeDosDados:
         monkeypatch.setattr(settings, "OPENROUTER_API_KEY", "")
 
         app = run()
-        assert any("Sem cotação para" in w.value for w in app.warning)
+        # Virou alerta de severidade crítica (antes era um st.warning solto).
+        assert any("Sem cotação para" in e.value for e in app.error)
 
     def test_grava_o_historico_ao_rodar(self, sem_rede, com_carteira):
         run()
@@ -160,8 +165,8 @@ class TestIntegridadeDosDados:
         # carteira vazia só existia "usd" e era impossível cadastrar em BRL.
         app = run()
         # format_func=str.upper faz o AppTest reportar os rótulos em maiúsculas.
-        opcoes = {str(o).lower() for o in app.selectbox[0].options}
-        assert {"usd", "brl", "eur"} <= opcoes
+        todas = {str(o).lower() for box in app.selectbox for o in box.options}
+        assert {"usd", "brl", "eur"} <= todas
 
     def test_chat_offline_nao_chama_rede(self, sem_rede, com_carteira):
         app = run()

@@ -1,38 +1,39 @@
 # streamlit_app.py — IACrypto
 #
 # Filosofia:
-#   - Manter UX leve/original (Carteira + Notícias + Oportunidades + Chat)
-#   - Colocar "motor quantitativo" por baixo (Entropia, HHI, Histórico, dV/dt,
-#     Sharpe/Sortino/Calmar, drawdown, VaR)
-#   - Usar fontes gratuitas (CoinGecko + Google News RSS) com CACHE
-#   - Chat com IA é opcional e limitado (não quebra o app se não houver .env)
+#   - UX leve por fora, motor quantitativo por dentro
+#   - Fontes gratuitas (CoinGecko + Google News RSS), sempre com cache
+#   - Nada na tela finge prever preço: o app descreve o estado e o histórico
+#   - Chat com IA é opcional e limitado (o app roda 100% sem .env)
 #
-# Regra de ouro deste arquivo: ele orquestra e desenha. Toda a matemática mora
-# em src/metrics_quant.py e src/signal_engine.py, e é testada lá.
+# Regra de ouro: este arquivo orquestra e desenha. Toda a matemática mora em
+# src/ e é testada lá.
 
 import sys
 from pathlib import Path
 
-# Garante que a raiz do projeto entra no sys.path ao rodar "streamlit run".
 ROOT = Path(__file__).resolve().parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import json  # noqa: E402
 import textwrap  # noqa: E402
-from datetime import datetime  # noqa: E402
+from datetime import datetime, timezone  # noqa: E402
 
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
 from config import settings  # noqa: E402
+from src import alerts as al  # noqa: E402
+from src import benchmark as bm  # noqa: E402
+from src import knowledge as kb  # noqa: E402
+from src import ledger as lg  # noqa: E402
 from src import metrics_quant as mq  # noqa: E402
 from src.ai import ask_ai, calls_today, is_ai_enabled  # noqa: E402
 from src.analytics import calculate_metrics, plot_portfolio  # noqa: E402
 from src.cache import cache_age_seconds, clear_cache, get_or_update, make_signature  # noqa: E402
-from src.backtest import evaluate_signal  # noqa: E402
-from src.history import append_asset_values, append_value, read_history  # noqa: E402
+from src.history import append_asset_values, append_value  # noqa: E402
 from src.id_resolver import looks_like_valid_id, normalize_coingecko_id  # noqa: E402
 from src.market_history import (  # noqa: E402
     MarketHistoryError,
@@ -41,47 +42,10 @@ from src.market_history import (  # noqa: E402
     portfolio_value_series,
 )
 from src.news import get_news_headlines  # noqa: E402
-from src.portfolio import (  # noqa: E402
-    invested_usd,
-    load_portfolio,
-    pnl_pct as compute_pnl_pct,
-    remove_asset,
-    save_portfolio,
-    upsert_asset,
-)
+from src.portfolio import load_portfolio, remove_asset, save_portfolio, upsert_asset  # noqa: E402
 from src.prices import PriceFetchError, get_prices  # noqa: E402
-from src.signal_engine import compute_signal_breakdown, explain_signal  # noqa: E402
 
-# -----------------------------------------------------------------------------
-# Config Streamlit
-# -----------------------------------------------------------------------------
 st.set_page_config(page_title="IACrypto", layout="wide")
-
-DEV_MODE = False
-
-THEMES = {
-    "bearish": {
-        "bg": "#3a0000",
-        "panel": "#5a0000",
-        "accent": "#ff4444",
-        "text": "#ffffff",
-        "border": "#ff2222",
-    },
-    "opportunity": {
-        "bg": "#4a3a00",
-        "panel": "#7a6000",
-        "accent": "#ffcc00",
-        "text": "#ffffff",
-        "border": "#ffcc00",
-    },
-    "normal": {
-        "bg": "#002a12",
-        "panel": "#004422",
-        "accent": "#00ff88",
-        "text": "#ffffff",
-        "border": "#00ff88",
-    },
-}
 
 st.markdown(
     '<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;700'
@@ -95,30 +59,18 @@ if css_path.exists():
         f"<style>{css_path.read_text(encoding='utf-8', errors='ignore')}</style>",
         unsafe_allow_html=True,
     )
-else:
-    st.warning("style.css não encontrado.")
 
 st.title("IACrypto — Leve por fora, Quant por dentro")
 
-if DEV_MODE:
-    st.markdown("### 🧪 Debug de Cenário")
-    debug_mode = st.radio(
-        "Escolha o cenário para testar:",
-        ["Automático", "Forçar Baixa 🔴", "Forçar Faixa Alta 🟡", "Forçar Normal 🟢"],
-        horizontal=True,
-    )
-else:
-    debug_mode = "Automático"
-
 
 # -----------------------------------------------------------------------------
-# Helpers de formatação
+# Formatação
 # -----------------------------------------------------------------------------
 def fmt(value, spec="{:,.2f}", fallback="N/A"):
-    """Formata um número, devolvendo `fallback` quando o valor é None.
+    """Formata um número; `None` vira `fallback`.
 
-    None significa "histórico insuficiente" em todo o motor quant, e precisa
-    aparecer como tal — mostrar 0,00 no lugar mentiria sobre o risco.
+    `None` significa "dado insuficiente" em todo o motor quant. Mostrar 0,00 no
+    lugar mentiria sobre o risco.
     """
     if value is None:
         return fallback
@@ -130,9 +82,7 @@ def fmt(value, spec="{:,.2f}", fallback="N/A"):
 
 def fmt_pct(value, digits=2, fallback="N/A"):
     """Formata uma fração (0.35) como percentual (35,00%)."""
-    if value is None:
-        return fallback
-    return f"{value * 100:.{digits}f}%"
+    return fallback if value is None else f"{value * 100:.{digits}f}%"
 
 
 def fmt_age(seconds):
@@ -145,104 +95,103 @@ def fmt_age(seconds):
     return f"{seconds / 3600:.1f}h"
 
 
-# -----------------------------------------------------------------------------
-# Carga de dados: carteira -> preços -> histórico
-# -----------------------------------------------------------------------------
-portfolio = load_portfolio()
-asset_ids = list(portfolio.keys())
+def as_date(timestamp):
+    return datetime.fromtimestamp(timestamp).strftime("%d/%m/%Y")
 
+
+# -----------------------------------------------------------------------------
+# Carga: livro-razão -> carteira -> cotações -> histórico
+# -----------------------------------------------------------------------------
+transactions = lg.read_transactions()
+has_ledger = bool(transactions)
+holdings = lg.build_holdings(transactions)
+
+legacy_portfolio = load_portfolio()
+currency_prefs = {
+    asset: (data.get("currency") or settings.BASE_CURRENCY)
+    for asset, data in legacy_portfolio.items()
+}
+
+# O livro-razão é a fonte de verdade quando existe. Sem ele, o app opera no modo
+# antigo (carteira digitada), e avisa que o PnL fica indisponível.
+if has_ledger:
+    portfolio = lg.holdings_to_portfolio(holdings, currency_prefs)
+else:
+    portfolio = legacy_portfolio
+
+asset_ids = list(portfolio.keys())
 currencies = sorted(
-    {(data.get("currency") or settings.BASE_CURRENCY).lower() for data in portfolio.values()}
-    | {settings.BASE_CURRENCY}  # USD sempre presente: é a base do histórico
+    {(d.get("currency") or settings.BASE_CURRENCY).lower() for d in portfolio.values()}
+    | {settings.BASE_CURRENCY}
 )
 
-# A assinatura amarra o cache ao que foi efetivamente pedido. Sem ela, adicionar
-# um ativo novo deixava a carteira até 5 minutos sem cotação para ele.
-market_signature = make_signature({"ids": sorted(asset_ids), "currencies": currencies})
-
-prices = {}
-price_error = None
-market_from_cache = False
-
+prices, price_error, market_from_cache = {}, None, False
 if asset_ids:
     try:
-        market_payload, market_from_cache = get_or_update(
+        payload, market_from_cache = get_or_update(
             name=settings.MARKET_CACHE_NAME,
             ttl_seconds=settings.MARKET_CACHE_TTL,
             fetch_fn=lambda: {"prices": get_prices(asset_ids, currencies)},
-            signature=market_signature,
+            signature=make_signature({"ids": sorted(asset_ids), "currencies": currencies}),
         )
-        prices = (market_payload or {}).get("prices") or {}
+        prices = (payload or {}).get("prices") or {}
     except PriceFetchError as exc:
-        # Sem cache e sem rede: o app segue de pé, só sem cotação.
         price_error = str(exc)
 
 market_age = cache_age_seconds(settings.MARKET_CACHE_NAME)
 
-# ============================
-# MOTOR QUANT GLOBAL
-# ============================
 metrics = calculate_metrics(portfolio, prices, settings.BASE_CURRENCY)
-values_usd = {symbol: entry["value"] for symbol, entry in metrics["assets"].items()}
+values_usd = {s: e["value"] for s, e in metrics["assets"].items()}
 V_usd = metrics["total_value"]
 missing_prices = metrics["missing_prices"]
+prices_usd = {s: (prices.get(s) or {}).get("usd") for s in portfolio}
 
 H = mq.entropy(values_usd)
 H_norm = mq.normalized_entropy(values_usd)
 HHI = mq.hhi(values_usd)
 n_effective = mq.effective_assets(values_usd)
-n_assets = sum(1 for value in values_usd.values() if value > 0)
+n_assets = sum(1 for v in values_usd.values() if v > 0)
 
-# Só grava quando a avaliação está COMPLETA: com preço para todo ativo da
-# carteira e sem erro de cotação.
-#
-# O history.csv real do projeto tinha linhas com V = 0,00 e valores parciais
-# (ex.: 1.295 -> 906 -> 259 em ~80 s). Não foi o mercado: foi a API falhando e o
-# app gravando a soma dos ativos que responderam como se fosse o patrimônio.
-# Isso produzia um drawdown de -80% inteiramente fictício.
-valuation_complete = bool(portfolio) and not missing_prices and price_error is None
-
-# Grava ANTES de ler o histórico, para que gráfico, velocidade e score usem
-# exatamente a mesma série. Antes, score e ticker liam a versão anterior.
-wrote_history = False
-if valuation_complete and V_usd > 0:
-    wrote_history = append_value(V_usd)
+# Registro de sessão: anota o valor nos momentos em que o app foi aberto.
+# NÃO alimenta mais nenhuma métrica de risco — isso agora vem do preço
+# histórico real. Fica como log intradiário entre os pontos diários, e só
+# grava com avaliação completa (valor parcial viraria queda fictícia).
+if bool(portfolio) and not missing_prices and price_error is None and V_usd > 0:
+    append_value(V_usd)
     append_asset_values(values_usd)
 
-# --- Série de sessão: só serve para a velocidade "agora" ---
-# Ela mede o valor quando o usuário abre o app, então é uma série de
-# comportamento de uso, não de mercado. Boa para dV/dt instantâneo, imprestável
-# para risco.
-hist = read_history(limit=5000)
-vdot = mq.velocity(hist)
-vdot_trend = mq.velocity_ols(hist)
-
-# --- Série de mercado: preço histórico REAL, base de todo o motor de risco ---
-# 366 pontos diários por ativo cobrindo um ano, contra ~200 snapshots de sessão
-# cobrindo 20 horas. É a diferença entre medir mercado e medir hábito de uso.
-price_history = {}
-history_error = None
+# --- Histórico de preço real ---
+price_history, history_error = {}, None
 if asset_ids:
     try:
         price_history = get_price_history(asset_ids, days=settings.MARKET_HISTORY_DAYS)
     except MarketHistoryError as exc:
         history_error = str(exc)
 
-market_series = portfolio_value_series(portfolio, price_history)
-asset_series = asset_value_series(portfolio, price_history)
+# Duas séries que respondem perguntas diferentes:
+#   real      -> quanto a carteira valia de fato em cada data (exige ledger)
+#   projetada -> como a alocação de hoje teria se comportado
+real_series = lg.historical_value_series(transactions, price_history) if has_ledger else []
+projected_series = portfolio_value_series(portfolio, price_history)
+market_series = real_series if len(real_series) >= 30 else projected_series
+series_label = (
+    "posições reais de cada data" if market_series is real_series and real_series
+    else "alocação atual projetada sobre preços passados"
+)
 has_market_history = len(market_series) >= 30
 
+asset_series = asset_value_series(portfolio, price_history)
 risk = mq.risk_report(market_series)
 vol_annual = mq.annualized_volatility(market_series)
-
-# Volatilidade individual e covariância vindas de preço real.
 vol_by_asset = mq.volatility_by_asset(asset_series)
+corr_assets, corr_matrix = mq.correlation_matrix_from_history(asset_series)
+
 cov_assets, cov_matrix = mq.covariance_matrix_from_history(
     asset_series, assets=list(values_usd.keys())
 )
 if cov_matrix is not None and cov_assets == list(values_usd.keys()):
     var_port = mq.portfolio_variance({a: values_usd[a] for a in cov_assets}, cov_matrix=cov_matrix)
-    var_source = "covariância de preço histórico real (inclui correlação entre ativos)"
+    var_source = "covariância de preço histórico real (inclui correlação)"
 elif vol_by_asset:
     var_port = mq.portfolio_variance(values_usd, vol_by_asset=vol_by_asset)
     var_source = "volatilidades individuais (correlação assumida zero)"
@@ -250,81 +199,48 @@ else:
     var_port = mq.portfolio_variance(values_usd)
     var_source = "sem histórico de preço — equivale ao HHI"
 
-pnl_pct = compute_pnl_pct(portfolio, values_usd)
-invested = invested_usd(portfolio)
+ledger_summary = lg.summary(transactions, prices_usd, market_series)
+drawdown_curve = mq.drawdown_series(market_series)
+current_drawdown = drawdown_curve[-1][1] if drawdown_curve else None
 
-breakdown = compute_signal_breakdown(
-    pnl_pct=pnl_pct,
-    vdot=vdot,
-    volatility=vol_annual,
-    entropy=H,
-    hhi=HHI,
-    v_usd=V_usd,
-    n_assets=n_assets,
+comparison = (
+    bm.compare(market_series, price_history, asset_ids) if has_market_history else {}
 )
-score = breakdown.score
-state = breakdown.state
 
-if debug_mode == "Forçar Baixa 🔴":
-    state = "bearish"
-elif debug_mode == "Forçar Faixa Alta 🟡":
-    state = "opportunity"
-elif debug_mode == "Forçar Normal 🟢":
-    state = "normal"
-
-theme = THEMES[state]
-
-# O tema dinâmico injeta APENAS variáveis CSS — nenhum seletor do Streamlit.
-#
-# Antes, este bloco repetia oito seletores acoplados a internals do Streamlit
-# (incluindo `div[class^="css-"]`, que casa com nomes de classe gerados por hash
-# e muda a cada release), duplicando o que o style.css já dizia. Agora os
-# seletores vivem só no style.css e aqui ficam quatro linhas de valor.
-st.markdown(
-    f"""
-<style>
-:root {{
-    --iac-bg: {theme["bg"]};
-    --iac-panel: {theme["panel"]};
-    --iac-accent: {theme["accent"]};
-    --iac-text: {theme["text"]};
-    --iac-border: {theme["border"]};
-}}
-</style>
-""",
-    unsafe_allow_html=True,
+active_alerts = al.collect(
+    values_usd=values_usd,
+    current_drawdown=current_drawdown,
+    annualized_volatility=vol_annual,
+    correlation_assets=corr_assets,
+    correlation_matrix=corr_matrix,
+    missing_prices=missing_prices,
+    cache_age_seconds=market_age,
+    has_ledger=has_ledger,
+    assets_without_basis=asset_ids,
 )
+
+knowledge = kb.load_knowledge_base()
 
 # -----------------------------------------------------------------------------
-# Avisos globais de integridade dos dados
+# Avisos globais
 # -----------------------------------------------------------------------------
 if price_error:
     st.error(f"Não foi possível obter cotações: {price_error}")
-elif missing_prices:
-    st.warning(
-        "Sem cotação para: "
-        + ", ".join(sym.upper() for sym in missing_prices)
-        + ". Verifique se o ID CoinGecko está correto — a API omite IDs inexistentes "
-        "em silêncio, sem retornar erro."
-    )
-
-if market_from_cache and market_age is not None and market_age > settings.MARKET_CACHE_TTL:
-    st.warning(
-        f"Preços vindos de cache antigo ({fmt_age(market_age)}). "
-        "A CoinGecko não respondeu na última tentativa."
-    )
+if history_error:
+    st.error(f"Não foi possível obter o histórico de preços: {history_error}")
 
 # -----------------------------------------------------------------------------
-# Sidebar — diagnóstico e controles
+# Sidebar
 # -----------------------------------------------------------------------------
 with st.sidebar:
     st.header("Diagnóstico")
-    st.caption(f"Pasta de dados: `{settings.DATA_DIR}`")
-    st.metric("Pontos no histórico", f"{len(hist)}")
+    st.metric("Valor da carteira", f"${V_usd:,.2f}")
+    st.metric("Transações registradas", f"{len(transactions)}")
     st.metric("Idade do cache de preços", fmt_age(market_age))
-    st.metric("Chamadas de IA hoje", f"{calls_today()}")
+    st.caption(f"Pasta de dados: `{settings.DATA_DIR}`")
     st.caption(
-        f"IA: {'habilitada (' + settings.OPENROUTER_MODEL + ')' if is_ai_enabled() else 'offline'}"
+        f"IA: {'habilitada — ' + settings.OPENROUTER_MODEL if is_ai_enabled() else 'offline'}"
+        f" · {calls_today()} chamada(s) hoje"
     )
 
     if st.button("Forçar atualização de preços", width="stretch"):
@@ -333,100 +249,54 @@ with st.sidebar:
 
     st.divider()
     st.caption(
-        "Este app é uma ferramenta de análise. Nada aqui é recomendação de "
-        "investimento."
+        "Ferramenta de análise. Nada aqui é recomendação de investimento, e "
+        "nenhuma métrica exibida tenta prever preço."
     )
 
 # -----------------------------------------------------------------------------
-# Tabs principais
+# Abas
 # -----------------------------------------------------------------------------
-tab_wallet, tab_risk, tab_news, tab_signals, tab_chat = st.tabs(
-    ["Carteira", "Risco", "Notícias", "Sinal", "Chat"]
+tab_wallet, tab_tx, tab_risk, tab_bench, tab_news, tab_chat = st.tabs(
+    ["Carteira", "Transações", "Risco", "Comparação", "Notícias", "Chat"]
 )
 
 # ==========================================================
-# TAB 1 — CARTEIRA
+# CARTEIRA
 # ==========================================================
 with tab_wallet:
+    if active_alerts:
+        st.subheader("Avisos")
+        for alert in active_alerts:
+            render = {al.CRITICAL: st.error, al.WARNING: st.warning}.get(alert.severity, st.info)
+            render(f"**{alert.title}** — {alert.detail}")
+        st.divider()
+
     left, right = st.columns([1, 1], gap="large")
 
     with left:
-        st.subheader("Adicionar ativo à carteira")
-        st.caption(
-            "Use o **ID CoinGecko** (ex: bitcoin, solana, ethereum). "
-            "O app corrige apelidos comuns (btc → bitcoin, avax → avalanche-2)."
-        )
-
-        with st.form("add_asset_form", clear_on_submit=False):
-            raw_symbol = st.text_input("ID CoinGecko", value="", placeholder="ex: bitcoin")
-            qty = st.number_input(
-                "Quantidade", min_value=0.0, value=0.0, step=0.000001, format="%.6f"
-            )
-            # Lista fixa de moedas. Antes as opções vinham das moedas já
-            # presentes na carteira, então era impossível cadastrar uma nova.
-            currency = st.selectbox(
-                "Moeda base",
-                options=settings.SUPPORTED_CURRENCIES,
-                index=settings.SUPPORTED_CURRENCIES.index(settings.BASE_CURRENCY),
-                format_func=str.upper,
-            )
-            entry_price_input = st.number_input(
-                "Preço de entrada em USD (0 = manter/estimar)",
-                min_value=0.0,
-                value=0.0,
-                step=0.01,
-                format="%.2f",
-                help=(
-                    "Base de custo usada no PnL. Deixe 0 para preservar a base já "
-                    "cadastrada — ou, em ativo novo, usar a cotação atual."
-                ),
-            )
-            submitted = st.form_submit_button("Adicionar / Atualizar")
-
-        if submitted:
-            symbol = normalize_coingecko_id(raw_symbol)
-            if not symbol:
-                st.error("Informe um ID CoinGecko válido.")
-            elif not looks_like_valid_id(symbol):
-                st.error(
-                    f"'{symbol}' não parece um ID CoinGecko (use apenas letras, "
-                    "números e hífen — ex: avalanche-2)."
-                )
-            else:
-                entry_price = float(entry_price_input)
-                is_new = symbol not in portfolio
-                if entry_price <= 0 and is_new:
-                    # Ativo novo sem base informada: estima pela cotação atual.
-                    entry_price = float((prices.get(symbol) or {}).get("usd") or 0.0)
-
-                updated = upsert_asset(
-                    portfolio,
-                    symbol=symbol,
-                    quantity=qty,
-                    currency=currency,
-                    entry_price_usd=entry_price,
-                    keep_existing_entry_price=True,
-                )
-                save_portfolio(updated)
-                st.success(f"Salvo: {symbol} (qty={qty:g}) em {currency.upper()}")
-                st.rerun()
-
-        st.divider()
         st.subheader("Carteira atual")
 
         if not portfolio:
-            st.warning("Carteira vazia. Adicione um ativo acima.")
+            st.info(
+                "Carteira vazia. Registre suas compras na aba **Transações** — "
+                "assim o app calcula preço médio, PnL realizado e retorno."
+            )
         else:
             rows = []
             for symbol, data in portfolio.items():
-                entry = data.get("entry_price_usd")
+                holding = holdings.get(symbol)
+                average = holding.avg_price_usd if holding else data.get("entry_price_usd")
+                unrealized = (
+                    holding.unrealized_pnl_usd(prices_usd.get(symbol)) if holding else None
+                )
                 rows.append(
                     {
                         "Ativo": symbol.upper(),
                         "Quantidade": f"{data.get('quantity', 0.0):g}",
-                        "Moeda": (data.get("currency") or "").upper(),
-                        "Entrada (USD)": f"{entry:,.2f}" if entry else "—",
-                        "Valor (USD)": f"{values_usd.get(symbol, 0.0):,.2f}",
+                        "Preço médio": f"${average:,.2f}" if average else "—",
+                        "Valor (USD)": f"${values_usd.get(symbol, 0.0):,.2f}",
+                        "Peso": f"{(values_usd.get(symbol, 0.0) / V_usd * 100) if V_usd else 0:.1f}%",
+                        "PnL aberto": f"${unrealized:,.2f}" if unrealized is not None else "—",
                     }
                 )
             st.markdown(
@@ -434,111 +304,88 @@ with tab_wallet:
                 unsafe_allow_html=True,
             )
 
-            with st.expander("Remover ativo"):
-                to_remove = st.selectbox(
-                    "Ativo", options=sorted(portfolio.keys()), format_func=str.upper
+            if not has_ledger:
+                st.caption(
+                    "Modo carteira digitada: sem livro-razão, não há preço médio nem PnL. "
+                    "Use a aba Transações para migrar."
                 )
-                if st.button("Remover da carteira"):
-                    save_portfolio(remove_asset(portfolio, to_remove))
-                    st.success(f"{to_remove.upper()} removido.")
-                    st.rerun()
+
+        st.divider()
+        st.subheader("Sobre os ativos")
+        if not portfolio:
+            st.caption("Adicione ativos para ver o contexto de cada um.")
+        for symbol in portfolio:
+            entry = kb.describe(symbol, knowledge)
+            if not entry:
+                continue
+            with st.expander(f"{symbol.upper()} — {entry['perfil']}"):
+                st.write(entry["descricao"])
+                if entry["riscos"]:
+                    st.markdown("**Riscos conhecidos**")
+                    for risco in entry["riscos"]:
+                        st.markdown(f"- {risco}")
+
+        faltando = kb.missing(list(portfolio), knowledge)
+        if faltando:
+            st.caption(
+                "Sem verbete em `data/knowledge_base.json`: "
+                + ", ".join(s.upper() for s in faltando)
+            )
 
     with right:
-        st.subheader("Mercado atual (CoinGecko /simple/price)")
+        st.subheader("Mercado agora")
         st.caption(
             f"{'cache' if market_from_cache else 'atualizado agora'} "
-            f"({fmt_age(market_age)} atrás, TTL={settings.MARKET_CACHE_TTL}s) "
-            "— reduz rate limit."
+            f"({fmt_age(market_age)} atrás, TTL={settings.MARKET_CACHE_TTL}s)"
         )
 
         if not portfolio:
-            st.info("Adicione ativos para ver preços.")
+            st.info("Sem ativos para cotar.")
         else:
             for symbol, data in portfolio.items():
                 unit = (data.get("currency") or settings.BASE_CURRENCY).lower()
                 quote = prices.get(symbol) or {}
-                price_local = quote.get(unit)
-                price_usd = quote.get("usd")
-
-                if price_local is None:
+                local, usd = quote.get(unit), quote.get("usd")
+                if local is None:
                     st.warning(f"{symbol.upper()}: sem preço em {unit.upper()}.")
                 else:
-                    line = f"**{symbol.upper()}**: {price_local:,.6f} {unit.upper()}"
-                    if price_usd is not None and unit != "usd":
-                        line += f"  |  USD: {price_usd:,.2f}"
+                    line = f"**{symbol.upper()}**: {local:,.6f} {unit.upper()}"
+                    if usd is not None and unit != "usd":
+                        line += f"  |  USD: {usd:,.2f}"
                     st.write(line)
 
             st.divider()
-            st.subheader("🧮 Resumo + Gráfico")
-
-            col_a, col_b = st.columns(2)
-            col_a.metric("Valor total (USD)", f"${V_usd:,.2f}")
-            col_b.metric(
-                "PnL sobre a entrada",
-                fmt(pnl_pct, "{:+,.2f}%", fallback="—"),
-                help=(
-                    "Requer preço de entrada cadastrado. Sem base de custo o PnL "
-                    "não é calculável — e mostrar 0% seria enganoso."
-                ),
-            )
-            if pnl_pct is None and portfolio:
-                st.caption(
-                    "Cadastre o *Preço de entrada em USD* dos ativos para habilitar o PnL."
-                )
-
             fig = plot_portfolio(metrics)
             if fig:
-                # clear_figure evita acumular uma figura por rerun do Streamlit.
                 st.pyplot(fig, clear_figure=True)
                 plt.close(fig)
-            else:
-                st.info("Sem dados suficientes para gerar gráfico.")
 
-            # ---- Ticker animado ----
-            # `st.html` em vez de `components.v1.html`: o segundo foi depreciado
-            # com remoção anunciada para depois de 2026-06-01. A troca também é
-            # melhor aqui — o ticker é HTML/CSS puro, sem JavaScript, então não
-            # precisa do iframe isolado (que exigia altura fixa e não herdava as
-            # variáveis de tema da página).
-            ticker_items = "".join(
+            # ---- Ticker ----
+            items = "".join(
                 f"<span>{label}</span>"
                 for label in (
-                    f"⇅ <b>dV/dt:</b> {fmt(vdot, '{:.6f}')} USD/s",
-                    f"±∞ <b>Saldo:</b> ${V_usd:,.2f}",
+                    f"<b>Saldo:</b> ${V_usd:,.2f}",
                     f"<b>ℌ:</b> {H:.4f}",
                     f"<b>HHI:</b> {HHI:.4f}",
                     f"<b>σ²:</b> {var_port:.6f}",
                     f"<b>σ a.a.:</b> {fmt_pct(vol_annual)}",
                     f"<b>MDD:</b> {fmt_pct(risk['max_drawdown'])}",
+                    f"<b>Sharpe:</b> {fmt(risk['sharpe'], '{:.2f}')}",
                 )
             )
-            # O conteúdo é duplicado para o loop da animação não ter emenda.
             st.html(
-                '<div class="quant-ticker">'
-                f'<div class="quant-ticker-inner">{ticker_items}{ticker_items}</div>'
-                "</div>"
+                f'<div class="quant-ticker"><div class="quant-ticker-inner">{items}{items}</div></div>'
             )
 
-            # ---- Explicação interativa das métricas ----
-            # As fórmulas usam st.latex(): a versão anterior escrevia \[...\]
-            # dentro de um markdown indentado, e o Streamlit renderizava tudo
-            # como bloco de código, com o LaTeX cru visível na tela.
             EXPLANATIONS = {
-                "Valor Total (V)": (
-                    r"V = \sum_i q_i \cdot p_i",
-                    """
-                    Capital total alocado, em USD. É a base de todas as demais
-                    métricas e a série que alimenta o histórico.
-                    """,
-                ),
                 "Entropia (H)": (
                     r"H = -\sum_i w_i \ln(w_i)",
                     """
-                    Mede diversificação, em nats. Máxima quando todos os ativos
-                    têm peso igual; zero quando 100% está em um único ativo.
+                    Mede diversificação, em nats. Máxima quando todos os ativos têm
+                    peso igual; zero quando 100% está em um único ativo.
 
-                    A **entropia normalizada** (H / ln n) põe o valor em [0, 1]
-                    e permite comparar carteiras com números diferentes de ativos.
+                    A **entropia normalizada** (H / ln n) põe o valor em [0, 1] e
+                    permite comparar carteiras de tamanhos diferentes.
                     """,
                 ),
                 "HHI": (
@@ -548,8 +395,7 @@ with tab_wallet:
                     distribuído.
 
                     O **número efetivo de ativos** (1/HHI) é a leitura intuitiva:
-                    uma carteira de 5 moedas com 90% em BTC tem número efetivo
-                    perto de 1.
+                    5 moedas com 90% em BTC dão número efetivo perto de 1.
                     """,
                 ),
                 "Variância (σ²)": (
@@ -558,223 +404,360 @@ with tab_wallet:
                     Risco estrutural: concentração combinada com a volatilidade de
                     cada ativo.
 
-                    Atenção ao insumo: **sem** volatilidades individuais, Σ vira a
-                    identidade e σ² colapsa exatamente no HHI. O app agora estima
-                    σ_i a partir do histórico por ativo, e usa a matriz de
-                    covariância completa quando há observações suficientes.
+                    Sem volatilidades individuais, Σ vira a identidade e σ² colapsa
+                    exatamente no HHI. Aqui Σ vem do preço histórico real, então
+                    captura também a correlação entre os ativos.
                     """,
                 ),
                 "Volatilidade (σ)": (
                     r"\sigma_{a.a.} = \mathrm{std}(r_t)\,\sqrt{T_{ano}/\Delta t}",
                     """
-                    Desvio padrão dos retornos logarítmicos, anualizado em base
-                    365 dias (cripto negocia 24/7).
+                    Desvio padrão dos retornos logarítmicos, anualizado em base 365
+                    dias (cripto negocia 24/7).
 
-                    Calculada sobre o **preço histórico real** da CoinGecko, numa
-                    grade diária — não sobre os snapshots gravados quando você
-                    abre o app. Aqueles mediriam sua frequência de uso, não o
-                    mercado.
+                    Calculada sobre preço histórico real numa grade diária.
                     """,
                 ),
-                "Velocidade (dV/dt)": (
-                    r"\frac{dV}{dt} \approx \frac{V_t - V_{t-k}}{\Delta t}",
+                "Máximo drawdown": (
+                    r"MDD = \min_t \left( \frac{V_t}{\max_{s \le t} V_s} - 1 \right)",
                     """
-                    Variação do capital por segundo, calculada sobre uma janela
-                    mínima de tempo.
+                    Maior queda do pico ao vale. Mede perda realizada, não oscilação
+                    — e por isso é considerado obrigatório em análise de carteira
+                    cripto.
 
-                    A janela mínima existe porque o Streamlit reexecuta o script a
-                    cada clique: dois pontos separados por meio segundo produziam
-                    velocidades de dezenas de USD/s, puro ruído.
+                    Cuidado com a assimetria: cair 50% exige subir 100% para voltar.
+                    """,
+                ),
+                "Sharpe e Sortino": (
+                    r"S = \frac{R_a - R_f}{\sigma_a} \qquad Sortino = \frac{R_a - R_f}{\sigma_{baixa}}",
+                    """
+                    Retorno por unidade de risco. O Sharpe usa a volatilidade total;
+                    o Sortino só a de baixa.
+
+                    Para cripto o Sortino costuma dizer mais: subir forte não é
+                    risco, mas o Sharpe pune os dois lados igualmente.
                     """,
                 ),
             }
-
-            choice = st.selectbox(
-                "Selecione a métrica para entender:", list(EXPLANATIONS.keys())
-            )
+            choice = st.selectbox("Entenda a métrica:", list(EXPLANATIONS))
             formula, description = EXPLANATIONS[choice]
-            st.markdown(f"#### {choice}")
             st.latex(formula)
             st.markdown(textwrap.dedent(description).strip())
 
     st.divider()
-    st.subheader("Série temporal (V_t) + Velocidade (dV/dt)")
-
-    c1, c2, c3 = st.columns(3)
-    if not valuation_complete and portfolio:
-        st.caption(
-            "Histórico pausado: só gravamos um ponto quando há cotação para "
-            "todos os ativos. Registrar uma avaliação parcial criaria uma queda "
-            "fictícia na série."
-        )
-
-    c1.metric(
-        "Ponto gravado neste run?",
-        "sim" if wrote_history else ("não (dados incompletos)" if not valuation_complete else "não (cooldown)"),
+    st.subheader("Adicionar ou ajustar ativo")
+    st.caption(
+        "Use isto apenas para definir a **moeda de exibição** ou operar sem "
+        "livro-razão. Para registrar compras e vendas, use a aba Transações."
     )
-    c2.metric("Velocidade (USD/s)", fmt(vdot, "{:.6f}"))
-    c3.metric(
-        "Tendência OLS (USD/s)",
-        fmt(vdot_trend, "{:.6f}"),
-        help="Regressão linear sobre a última hora — menos sensível a ruído que dois pontos.",
-    )
-
-    if len(hist) >= 2:
-        times = [datetime.fromtimestamp(t) for t, _ in hist]
-        values = [v for _, v in hist]
-
-        fig_hist, ax_hist = plt.subplots(figsize=(10, 3.5))
-        ax_hist.plot(times, values, color="#00ff88", linewidth=1.6)
-        ax_hist.set_xlabel("tempo")
-        ax_hist.set_ylabel("V (USD)")
-        ax_hist.set_title("V_t — histórico do valor total em USD")
-        fig_hist.autofmt_xdate(rotation=25)
-        fig_hist.patch.set_alpha(0)
-        st.pyplot(fig_hist, clear_figure=True)
-        plt.close(fig_hist)
-    else:
-        st.info(
-            "Histórico ainda pequeno. Interaja com o app algumas vezes para formar a curva."
+    with st.form("add_asset_form"):
+        c1, c2, c3 = st.columns(3)
+        raw_symbol = c1.text_input("ID CoinGecko", placeholder="ex: bitcoin")
+        qty = c2.number_input("Quantidade", min_value=0.0, step=0.000001, format="%.6f")
+        currency = c3.selectbox(
+            "Moeda de exibição",
+            options=settings.SUPPORTED_CURRENCIES,
+            index=settings.SUPPORTED_CURRENCIES.index(settings.BASE_CURRENCY),
+            format_func=str.upper,
         )
+        if st.form_submit_button("Salvar"):
+            symbol = normalize_coingecko_id(raw_symbol)
+            if not symbol or not looks_like_valid_id(symbol):
+                st.error("Informe um ID CoinGecko válido (letras, números e hífen).")
+            else:
+                save_portfolio(
+                    upsert_asset(legacy_portfolio, symbol, qty, currency)
+                )
+                st.success(f"Salvo: {symbol} em {currency.upper()}")
+                st.rerun()
+
+    if legacy_portfolio:
+        with st.expander("Remover ativo da carteira digitada"):
+            target = st.selectbox(
+                "Ativo", options=sorted(legacy_portfolio), format_func=str.upper
+            )
+            if st.button("Remover"):
+                save_portfolio(remove_asset(legacy_portfolio, target))
+                st.rerun()
 
 # ==========================================================
-# TAB 2 — RISCO
+# TRANSAÇÕES
+# ==========================================================
+with tab_tx:
+    st.subheader("Livro-razão")
+    st.caption(
+        "As posições são **derivadas** destas transações. Custo médio ponderado "
+        "— o mesmo método exigido pela Receita Federal para ganho de capital."
+    )
+
+    if has_ledger:
+        s = ledger_summary
+        c1, c2, c3, c4 = st.columns(4)
+        c1.metric("Investido (posição atual)", f"${s['invested_usd']:,.2f}")
+        c2.metric("PnL aberto", fmt(s["unrealized_pnl_usd"], "${:+,.2f}"))
+        c3.metric("PnL realizado", f"${s['realized_pnl_usd']:+,.2f}")
+        c4.metric("Taxas pagas", f"${s['fees_usd']:,.2f}")
+
+        c5, c6, c7 = st.columns(3)
+        c5.metric("PnL aberto (%)", fmt(s["unrealized_pnl_pct"], "{:+,.2f}%"))
+        c6.metric(
+            "Retorno da carteira (TWR)",
+            fmt_pct(s["time_weighted_return"]),
+            help="Neutraliza aportes e resgates. É o número comparável com um benchmark.",
+        )
+        c7.metric(
+            "Retorno do seu dinheiro (MWR)",
+            fmt_pct(s["money_weighted_return"]),
+            help="Anualizado. Conta o timing dos seus aportes — é o que o bolso sentiu.",
+        )
+
+        if s["time_weighted_return"] is not None and s["money_weighted_return"] is not None:
+            st.caption(
+                "TWR mede a carteira; MWR mede as suas decisões de quando aportar. "
+                "Divergência grande entre os dois é informação sobre timing, não erro de conta."
+            )
+        st.divider()
+
+    st.markdown("#### Registrar transação")
+    with st.form("tx_form", clear_on_submit=True):
+        c1, c2, c3 = st.columns(3)
+        tx_asset = c1.text_input("ID CoinGecko", placeholder="ex: bitcoin")
+        tx_kind = c2.selectbox(
+            "Operação", options=[lg.BUY, lg.SELL],
+            format_func=lambda k: "Compra" if k == lg.BUY else "Venda",
+        )
+        tx_date = c3.date_input("Data", value=datetime.now().date())
+
+        c4, c5, c6 = st.columns(3)
+        tx_qty = c4.number_input("Quantidade", min_value=0.0, step=0.00000001, format="%.8f")
+        tx_price = c5.number_input("Preço unitário (USD)", min_value=0.0, step=0.01, format="%.2f")
+        tx_fee = c6.number_input("Taxa (USD)", min_value=0.0, step=0.01, format="%.2f")
+
+        tx_note = st.text_input("Observação (opcional)")
+
+        if st.form_submit_button("Registrar"):
+            symbol = normalize_coingecko_id(tx_asset)
+            if not symbol or not looks_like_valid_id(symbol):
+                st.error("Informe um ID CoinGecko válido.")
+            else:
+                try:
+                    stamp = datetime(
+                        tx_date.year, tx_date.month, tx_date.day, tzinfo=timezone.utc
+                    ).timestamp()
+                    lg.append_transaction(
+                        lg.make_transaction(
+                            asset=symbol, kind=tx_kind, quantity=tx_qty,
+                            price_usd=tx_price, fee_usd=tx_fee,
+                            timestamp=stamp, note=tx_note,
+                        )
+                    )
+                    st.success("Transação registrada.")
+                    st.rerun()
+                except lg.LedgerError as exc:
+                    st.error(f"Transação inválida: {exc}")
+
+    if not has_ledger and legacy_portfolio:
+        st.divider()
+        st.markdown("#### Migrar carteira existente")
+        st.caption(
+            "Cria uma compra inicial para cada ativo já cadastrado. Sem preço de "
+            "entrada conhecido, usa a cotação atual — e nesse caso o PnL nasce em "
+            "zero, o que é honesto: a base de custo real é desconhecida."
+        )
+        if st.button("Gerar transações a partir da carteira atual"):
+            seeded = lg.seed_from_portfolio(legacy_portfolio, prices_usd)
+            if seeded:
+                lg.write_transactions(seeded)
+                st.success(f"{len(seeded)} transação(ões) criada(s).")
+                st.rerun()
+            else:
+                st.warning("Nada a migrar (sem quantidade ou sem cotação).")
+
+    if has_ledger:
+        st.divider()
+        st.markdown("#### Histórico")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Data": as_date(t.timestamp),
+                        "Ativo": t.asset.upper(),
+                        "Operação": "Compra" if t.kind == lg.BUY else "Venda",
+                        "Quantidade": f"{t.quantity:g}",
+                        "Preço (USD)": f"${t.price_usd:,.2f}",
+                        "Taxa": f"${t.fee_usd:,.2f}",
+                        "Total": f"${t.cash_flow_usd:+,.2f}",
+                        "Nota": t.note,
+                    }
+                    for t in reversed(transactions)
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+
+        with st.expander("Remover transação"):
+            labels = [
+                f"{i}: {as_date(t.timestamp)} — {t.kind} {t.quantity:g} {t.asset.upper()}"
+                for i, t in enumerate(transactions)
+            ]
+            chosen = st.selectbox("Transação", options=range(len(labels)),
+                                  format_func=lambda i: labels[i])
+            if st.button("Remover transação"):
+                lg.delete_transaction(chosen)
+                st.rerun()
+
+# ==========================================================
+# RISCO
 # ==========================================================
 with tab_risk:
-    st.subheader("Risco e retorno ajustado")
+    st.subheader("Risco e retorno")
 
-    if history_error:
-        st.error(f"Não foi possível obter o histórico de preços: {history_error}")
-    elif not has_market_history:
-        st.warning(
-            "Sem histórico de preço suficiente para calcular risco. "
-            "Verifique se os IDs CoinGecko estão corretos."
-        )
+    if not has_market_history:
+        st.warning("Histórico de preço insuficiente para calcular risco.")
     else:
-        span_days = (market_series[-1][0] - market_series[0][0]) / 86400.0
+        days = (market_series[-1][0] - market_series[0][0]) / 86400.0
         st.caption(
-            f"Base: **preço histórico real** da CoinGecko — {len(market_series)} pontos "
-            f"diários cobrindo {span_days:.0f} dias. As quantidades **atuais** são "
-            "aplicadas aos preços passados, ou seja: como a alocação de hoje teria se "
-            "comportado. Não é o valor histórico da conta (as posições mudaram)."
+            f"Base: preço histórico real da CoinGecko — {len(market_series)} pontos "
+            f"diários cobrindo {days:.0f} dias, usando **{series_label}**."
         )
 
     r1, r2, r3, r4 = st.columns(4)
     r1.metric("Volatilidade (a.a.)", fmt_pct(risk["annualized_volatility"]))
-    r2.metric(
-        "Máximo drawdown",
-        fmt_pct(risk["max_drawdown"]),
-        help="Maior queda do pico ao vale. Mede perda real, não oscilação.",
-    )
+    r2.metric("Máximo drawdown", fmt_pct(risk["max_drawdown"]))
     r3.metric("VaR 95% (1 dia)", fmt_pct(risk["var_95"]))
-    r4.metric(
-        "CVaR 95% (1 dia)",
-        fmt_pct(risk["cvar_95"]),
-        help="Perda média nos dias em que o VaR é rompido (Expected Shortfall).",
-    )
+    r4.metric("CVaR 95% (1 dia)", fmt_pct(risk["cvar_95"]))
 
     r5, r6, r7, r8 = st.columns(4)
     r5.metric("Sharpe", fmt(risk["sharpe"], "{:.2f}"))
-    r6.metric(
-        "Sortino",
-        fmt(risk["sortino"], "{:.2f}"),
-        help="Como o Sharpe, mas só a volatilidade de baixa conta como risco.",
-    )
+    r6.metric("Sortino", fmt(risk["sortino"], "{:.2f}"))
     r7.metric("Calmar", fmt(risk["calmar"], "{:.2f}"))
-    r8.metric(
-        "Retorno do período",
-        fmt(risk["total_return_pct"], "{:+,.2f}%"),
-        help="Retorno da alocação atual ao longo de toda a janela histórica.",
-    )
+    r8.metric("Retorno do período", fmt(risk["total_return_pct"], "{:+,.2f}%"))
 
     st.divider()
     st.subheader("Estrutura da carteira")
-
     s1, s2, s3, s4 = st.columns(4)
     s1.metric("Entropia (H)", f"{H:.4f}")
-    s2.metric("Entropia normalizada", f"{H_norm:.4f}", help="H / ln(n), em [0, 1].")
+    s2.metric("Entropia normalizada", f"{H_norm:.4f}")
     s3.metric("HHI", f"{HHI:.4f}")
-    s4.metric(
-        "Nº efetivo de ativos",
-        f"{n_effective:.2f}",
-        help=f"1/HHI. A carteira tem {n_assets} ativos com valor > 0.",
-    )
-
-    st.metric("Variância do portfólio (σ²)", f"{var_port:.6f}")
-    st.caption(f"Fonte da matriz de covariância: {var_source}.")
+    s4.metric("Nº efetivo de ativos", f"{n_effective:.2f}",
+              help=f"1/HHI. São {n_assets} ativos com valor > 0.")
+    st.metric("Variância (σ²)", f"{var_port:.6f}")
+    st.caption(f"Fonte da covariância: {var_source}.")
 
     st.divider()
     st.subheader("Curva de drawdown")
-    dd = mq.drawdown_series(market_series)
-    if len(dd) >= 2:
-        fig_dd, ax_dd = plt.subplots(figsize=(10, 3))
-        ax_dd.fill_between(
-            [datetime.fromtimestamp(t) for t, _ in dd],
-            [d * 100 for _, d in dd],
-            0,
-            color="#ff4444",
-            alpha=0.45,
+    if len(drawdown_curve) >= 2:
+        fig_dd, ax = plt.subplots(figsize=(10, 3))
+        ax.fill_between(
+            [datetime.fromtimestamp(t) for t, _ in drawdown_curve],
+            [d * 100 for _, d in drawdown_curve], 0, color="#ff4444", alpha=0.45,
         )
-        ax_dd.set_ylabel("drawdown (%)")
-        ax_dd.set_title("Distância do pico histórico")
+        ax.set_ylabel("drawdown (%)")
+        ax.set_title("Distância do pico histórico")
         fig_dd.autofmt_xdate(rotation=25)
         fig_dd.patch.set_alpha(0)
         st.pyplot(fig_dd, clear_figure=True)
         plt.close(fig_dd)
     else:
-        st.info("Histórico insuficiente para a curva de drawdown.")
+        st.info("Histórico insuficiente.")
 
     st.divider()
     st.subheader("Correlação entre ativos")
-    corr_assets, corr_matrix = mq.correlation_matrix_from_history(asset_series)
     if corr_matrix is not None and len(corr_assets) >= 2:
-        corr_df = pd.DataFrame(
-            corr_matrix,
-            index=[a.upper() for a in corr_assets],
-            columns=[a.upper() for a in corr_assets],
-        )
         st.dataframe(
-            corr_df.style.format("{:.2f}").background_gradient(
-                cmap="RdYlGn_r", vmin=-1, vmax=1
-            ),
+            pd.DataFrame(
+                corr_matrix,
+                index=[a.upper() for a in corr_assets],
+                columns=[a.upper() for a in corr_assets],
+            ).style.format("{:.2f}").background_gradient(cmap="RdYlGn_r", vmin=-1, vmax=1),
             width="stretch",
         )
         st.caption(
-            "Correlação alta esvazia a diversificação: um HHI baixo não protege "
-            "se todos os ativos caem juntos."
+            "Correlação alta esvazia a diversificação: um HHI baixo não protege se "
+            "todos os ativos caem juntos."
         )
     else:
-        st.info("Histórico de preço insuficiente para calcular correlação.")
+        st.info("Histórico insuficiente para correlação.")
 
     if vol_by_asset:
         st.subheader("Volatilidade anualizada por ativo")
-        vol_df = pd.DataFrame(
-            [
-                {"Ativo": asset.upper(), "σ anualizada": f"{value * 100:.1f}%"}
-                for asset, value in sorted(
-                    vol_by_asset.items(), key=lambda item: item[1], reverse=True
-                )
-            ]
-        )
         st.markdown(
-            vol_df.to_html(index=False, classes="custom-table"), unsafe_allow_html=True
+            pd.DataFrame(
+                [
+                    {"Ativo": a.upper(), "σ anualizada": f"{v * 100:.1f}%"}
+                    for a, v in sorted(vol_by_asset.items(), key=lambda i: i[1], reverse=True)
+                ]
+            ).to_html(index=False, classes="custom-table"),
+            unsafe_allow_html=True,
         )
 
 # ==========================================================
-# TAB 3 — NOTÍCIAS
+# COMPARAÇÃO
+# ==========================================================
+with tab_bench:
+    st.subheader("Comparação com referências")
+
+    if not comparison or not comparison.get("series"):
+        st.info("Histórico de preço insuficiente para comparar.")
+    else:
+        st.success(bm.verdict(comparison))
+        st.caption(
+            "**Bitcoin (buy & hold)** é o custo de oportunidade direto. "
+            "**Cesta igual** distribui o mesmo capital igualmente entre os seus "
+            "ativos e isola *seleção* de *alocação*: se ela vai melhor, o problema "
+            "não foi escolher as moedas, foi o peso de cada uma."
+        )
+
+        fig_bm, ax = plt.subplots(figsize=(10, 4))
+        for name, series in comparison["series"].items():
+            ax.plot(
+                [datetime.fromtimestamp(t) for t, _ in series],
+                [v for _, v in series],
+                label=name,
+                linewidth=2.0 if name == "Carteira" else 1.4,
+            )
+        ax.axhline(100, color="#888", linewidth=0.8, linestyle="--")
+        ax.set_ylabel("base 100")
+        ax.legend(frameon=False)
+        fig_bm.autofmt_xdate(rotation=25)
+        fig_bm.patch.set_alpha(0)
+        st.pyplot(fig_bm, clear_figure=True)
+        plt.close(fig_bm)
+
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Série": name,
+                        "Retorno": fmt(stats["total_return_pct"], "{:+,.1f}%"),
+                        "Volatilidade (a.a.)": fmt_pct(stats["annualized_volatility"], 1),
+                        "Máx. drawdown": fmt_pct(stats["max_drawdown"], 1),
+                        "Sharpe": fmt(stats["sharpe"], "{:.2f}"),
+                    }
+                    for name, stats in comparison["stats"].items()
+                ]
+            ),
+            hide_index=True,
+            width="stretch",
+        )
+        st.caption(
+            "Comparação de um período específico e de uma carteira específica. "
+            "Não indica o que vai acontecer a seguir."
+        )
+
+# ==========================================================
+# NOTÍCIAS
 # ==========================================================
 with tab_news:
-    st.subheader("Notícias por ativo (Google News RSS — grátis)")
-    st.caption("RSS é mais estável que scraping. As manchetes variam conforme o Google.")
-
+    st.subheader("Notícias por ativo (Google News RSS)")
     if not portfolio:
         st.info("Adicione ativos para ver notícias.")
     else:
-        for symbol in portfolio.keys():
-            cache_name = f"news_{symbol}.json"
+        for symbol in portfolio:
             try:
                 payload, from_cache = get_or_update(
-                    name=cache_name,
+                    name=f"news_{symbol}.json",
                     ttl_seconds=settings.NEWS_CACHE_TTL,
                     fetch_fn=lambda s=symbol: {"headlines": get_news_headlines(s, limit=6)},
                     signature=make_signature({"symbol": symbol, "limit": 6}),
@@ -786,243 +769,65 @@ with tab_news:
             st.markdown(f"### {symbol.upper()} {'(cache)' if from_cache else '(atualizado)'}")
             headlines = (payload or {}).get("headlines") or []
             if not headlines:
-                st.write("_Sem manchetes no momento (ou RSS instável para este termo)._")
-            else:
-                for headline in headlines:
-                    st.write(f"- {headline}")
+                st.write("_Sem manchetes no momento._")
+            for headline in headlines:
+                st.write(f"- {headline}")
             st.divider()
 
 # ==========================================================
-# TAB 4 — SINAL
-#
-# Esta aba já se chamou "Oportunidades" e anunciava "Possível oportunidade
-# detectada". O backtest walk-forward (aba abaixo) não sustenta essa linguagem:
-# o score não mostrou poder preditivo. O que sobrou é o que ele de fato é —
-# um resumo mecânico do estado atual.
-# ==========================================================
-with tab_signals:
-    st.subheader("Sinal — resumo do estado atual")
-
-    m1, m2 = st.columns(2)
-    m1.metric("Score", f"{score:+.2f}", help="Escala [-10, +10].")
-    m2.metric("Faixa", state.upper())
-
-    st.caption(explain_signal(breakdown))
-
-    st.markdown("#### Decomposição do score")
-    st.caption(
-        "Cada componente é normalizado e achatado com tanh, então nenhum termo "
-        "domina sozinho. Pesos: 40% momentum, 20% volatilidade, 30% retorno, "
-        "10% diversificação. Esses pesos são uma escolha de projeto, não um "
-        "resultado de otimização."
-    )
-    st.dataframe(
-        pd.DataFrame(
-            [
-                {
-                    "Componente": name,
-                    "Valor normalizado": f"{breakdown.components[name]:+.3f}",
-                    "Contribuição no score": f"{value:+.3f}",
-                }
-                for name, value in breakdown.contributions.items()
-            ]
-        ),
-        hide_index=True,
-        width="stretch",
-    )
-
-    st.divider()
-    st.subheader("O score prevê alguma coisa?")
-
-    if not has_market_history:
-        st.info(
-            "Sem histórico de preço suficiente para avaliar o sinal. "
-            "A avaliação precisa de pelo menos 30 pontos diários."
-        )
-    else:
-        horizon = st.selectbox(
-            "Horizonte de avaliação (dias)", [7, 14, 30], index=0
-        )
-        evaluation = evaluate_signal(
-            market_series,
-            horizon_days=float(horizon),
-            lookback_days=30.0,
-            entropy=H,
-            hhi=HHI,
-            n_assets=n_assets,
-        )
-
-        st.caption(
-            "Teste **walk-forward**: em cada dia do histórico, o score é calculado "
-            "apenas com dados até aquele dia, e comparado com o retorno realizado "
-            f"nos {horizon} dias seguintes. Nenhuma informação do futuro entra no "
-            "cálculo do sinal."
-        )
-
-        rows = []
-        for state_name, stats in (evaluation["by_state"] or {}).items():
-            if not stats.get("count"):
-                rows.append(
-                    {
-                        "Faixa": state_name,
-                        "Ocorrências": 0,
-                        "Retorno médio à frente": "—",
-                        "Mediana": "—",
-                        "% positivos": "—",
-                    }
-                )
-                continue
-            rows.append(
-                {
-                    "Faixa": state_name,
-                    "Ocorrências": stats["count"],
-                    "Retorno médio à frente": f"{stats['mean_forward_return'] * 100:+.2f}%",
-                    "Mediana": f"{stats['median_forward_return'] * 100:+.2f}%",
-                    "% positivos": f"{stats['hit_rate'] * 100:.0f}%",
-                }
-            )
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
-
-        e1, e2 = st.columns(2)
-        e1.metric("Observações", f"{evaluation['samples']}")
-        e2.metric(
-            "Correlação score × retorno futuro",
-            fmt(evaluation["correlation"], "{:+.2f}"),
-            help="Correlação de postos (Spearman). Perto de 0 = sem relação.",
-        )
-
-        verdict = str(evaluation["verdict"])
-        if evaluation["correlation"] is not None and abs(evaluation["correlation"]) >= 0.2:
-            st.warning(verdict)
-        else:
-            st.info(verdict)
-
-        st.caption(
-            "Limitações: uma carteira, um período, sem custo de transação e sem "
-            "teste fora da amostra. Mesmo um resultado favorável aqui seria "
-            "indício fraco — e um resultado nulo é motivo suficiente para não "
-            "agir com base no score."
-        )
-
-    st.divider()
-    st.caption(
-        "Este painel descreve o estado da carteira. Não é recomendação de compra "
-        "ou venda, e o score não deve ser usado para decidir operações."
-    )
-
-    if is_ai_enabled():
-        if st.button("Pedir leitura da IA sobre estes números"):
-            analysis_prompt = textwrap.dedent(
-                f"""
-                Estado da carteira (dados já calculados, não recalcule):
-                - Valor total: US$ {V_usd:,.2f}
-                - PnL sobre a entrada: {fmt(pnl_pct, '{:+.2f}%')}
-                - Entropia H: {H:.4f} (normalizada: {H_norm:.4f})
-                - HHI: {HHI:.4f} (nº efetivo de ativos: {n_effective:.2f})
-                - Volatilidade anualizada: {fmt_pct(vol_annual)}
-                - Máximo drawdown: {fmt_pct(risk['max_drawdown'])}
-                - Sharpe: {fmt(risk['sharpe'], '{:.2f}')} | Sortino: {fmt(risk['sortino'], '{:.2f}')}
-                - Score: {score:+.2f} (faixa {state})
-                - Decomposição: {json.dumps(breakdown.components, ensure_ascii=False)}
-
-                Descreva em português, de forma técnica e sóbria, a estrutura de
-                risco que esses números indicam. Aponte as limitações dos dados.
-                Não recomende comprar nem vender, e não trate o score como previsão.
-                """
-            ).strip()
-
-            st.write(
-                ask_ai(
-                    system_prompt=(
-                        "Você é um analista quantitativo. Interpreta apenas os números "
-                        "fornecidos, não inventa dados e não dá recomendação de "
-                        "investimento."
-                    ),
-                    user_prompt=analysis_prompt,
-                    max_calls_per_day=5,
-                )
-            )
-    else:
-        st.caption("Análise por IA indisponível (sem OPENROUTER_API_KEY no .env).")
-
-# ==========================================================
-# TAB 5 — CHAT
+# CHAT
 # ==========================================================
 with tab_chat:
-    st.subheader("Chat com IA (opcional e limitado)")
-    st.caption(
-        "O chat só funciona com **OPENROUTER_API_KEY** no .env. Sem ela, fica offline."
-    )
-
-    system_prompt = (
-        "Você é um assistente financeiro para criptomoedas. "
-        "Você NÃO inventa preços. Você interpreta apenas os dados fornecidos pelo "
-        "usuário (carteira, métricas e manchetes) de forma clara e direta. "
-        "Se faltar dado, você pede o dado. Você não dá recomendação de investimento."
-    )
+    st.subheader("Chat com IA (opcional)")
+    st.caption("Requer OPENROUTER_API_KEY no .env. Sem ela, fica offline.")
 
     context = {
         "portfolio": portfolio,
-        "prices_usd": {
-            symbol: (prices.get(symbol) or {}).get("usd") for symbol in portfolio
-        },
+        "prices_usd": prices_usd,
         "values_usd": values_usd,
         "V_usd": V_usd,
-        "invested_usd": invested,
-        "pnl_pct": pnl_pct,
         "entropy_H": H,
         "entropy_normalized": H_norm,
         "HHI": HHI,
         "effective_assets": n_effective,
         "portfolio_variance": var_port,
         "risk": risk,
-        "signal": breakdown.as_dict(),
+        "ledger": ledger_summary,
+        "benchmark_excess": comparison.get("excess") if comparison else None,
+        "alerts": [a.as_dict() for a in active_alerts],
     }
 
-    st.subheader("Resumo do estado atual")
     c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Valor total (USD)", f"${V_usd:,.2f}")
-    c2.metric("Entropia (H)", f"{H:.4f}")
-    c3.metric("HHI", f"{HHI:.4f}")
-    c4.metric("Sharpe", fmt(risk["sharpe"], "{:.2f}"))
+    c1.metric("Valor total", f"${V_usd:,.2f}")
+    c2.metric("Sharpe", fmt(risk["sharpe"], "{:.2f}"))
+    c3.metric("Máx. drawdown", fmt_pct(risk["max_drawdown"]))
+    c4.metric("Avisos ativos", f"{len(active_alerts)}")
 
-    st.markdown("#### Ativos")
-    if not portfolio:
-        st.info("Carteira vazia.")
-    for symbol, data in portfolio.items():
-        st.write(
-            f"**{symbol.upper()}** — {data.get('quantity', 0):g} unidades | "
-            f"Preço USD: {fmt((prices.get(symbol) or {}).get('usd'))} | "
-            f"Valor USD: {values_usd.get(symbol, 0.0):,.2f}"
-        )
-
-    user_q = st.text_area(
-        "Pergunta (ex: 'minha carteira está concentrada?')", height=120
-    )
+    user_q = st.text_area("Pergunta (ex: 'minha carteira está concentrada?')", height=120)
     max_calls = st.slider(
-        "Limite diário de chamadas IA",
-        min_value=0,
-        max_value=50,
-        value=settings.AI_MAX_CALLS_PER_DAY,
-        step=1,
+        "Limite diário de chamadas", 0, 50, settings.AI_MAX_CALLS_PER_DAY
     )
-    st.caption(f"Chamadas usadas hoje: {calls_today()} de {max_calls}.")
+    st.caption(f"Usadas hoje: {calls_today()} de {max_calls}.")
 
     if st.button("Perguntar"):
         if not user_q.strip():
             st.warning("Escreva uma pergunta antes de enviar.")
         else:
-            user_prompt = (
-                "Contexto (JSON):\n"
-                f"{json.dumps(context, ensure_ascii=False, indent=2, default=str)}\n\n"
-                "Pergunta do usuário:\n"
-                f"{user_q}"
-            )
             st.markdown("### Resposta")
             st.write(
                 ask_ai(
-                    system_prompt=system_prompt,
-                    user_prompt=user_prompt,
+                    system_prompt=(
+                        "Você é um assistente financeiro para criptomoedas. Você NÃO "
+                        "inventa preços e NÃO faz previsões. Interpreta apenas os dados "
+                        "fornecidos (carteira, métricas, avisos) de forma clara e direta. "
+                        "Se faltar dado, você pede o dado. Você não dá recomendação de "
+                        "investimento."
+                    ),
+                    user_prompt=(
+                        "Contexto (JSON):\n"
+                        f"{json.dumps(context, ensure_ascii=False, indent=2, default=str)}\n\n"
+                        f"Pergunta do usuário:\n{user_q}"
+                    ),
                     max_calls_per_day=max_calls,
                 )
             )

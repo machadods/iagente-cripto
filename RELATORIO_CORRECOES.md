@@ -1,11 +1,12 @@
 # Relatório de Auditoria e Correções — IACrypto
 
 **Data:** 1 de agosto de 2026
-**Resultado:** 27 defeitos corrigidos, 412 testes automatizados, 97% de cobertura
+**Resultado:** 27 defeitos corrigidos, 5 melhorias estruturais, 504 testes, 96% de cobertura
 
-> **Segunda rodada.** A seção 8 documenta as melhorias estruturais aplicadas
-> depois da auditoria inicial: troca da fonte de dados de risco, validação
-> empírica do signal engine (que **falhou**) e desacoplamento do CSS.
+> **Três rodadas.** Seções 1–7: auditoria e correção de defeitos. Seção 8:
+> troca da fonte de dados de risco e validação empírica do signal engine
+> (que **falhou**). Seção 9: capacidade nova — livro-razão, benchmark,
+> alertas descritivos.
 
 ---
 
@@ -456,7 +457,86 @@ na branch `auditoria-5.0`.
 
 ---
 
-## 9. Pendência conhecida
+## 9. Terceira rodada — capacidade nova
+
+As rodadas anteriores corrigiram defeitos. Esta adiciona função.
+
+### 9.1 Livro-razão de transações (`src/ledger.py`)
+
+As posições passaram a ser **derivadas** das transações, não digitadas. Isso
+destravou de uma vez: custo médio ponderado (método da Receita Federal), PnL
+realizado separado do não realizado, taxas acumuladas, e — o mais importante —
+a **série histórica de valor verdadeira**, com as posições que existiam em cada
+data.
+
+Antes havia duas séries possíveis e ambas eram aproximações. Agora:
+
+| Série | Responde |
+|---|---|
+| Real (via livro-razão) | "quanto minha carteira valia naquele dia" |
+| Projetada (fallback) | "como a alocação de hoje teria se comportado" |
+
+O app usa a real quando há histórico suficiente e diz na tela qual está usando.
+
+Também entraram **TWR** e **MWR**. O TWR neutraliza aportes e mede a carteira;
+o MWR (XIRR, resolvido por bisseção) conta o timing e mede o seu dinheiro. A
+divergência entre os dois é informação sobre timing, não erro de conta.
+
+### 9.2 Comparação com benchmark (`src/benchmark.py`)
+
+`-47%` isolado não decide nada. Duas referências construídas do mesmo histórico
+já baixado:
+
+* **Bitcoin buy & hold** — o custo de oportunidade direto.
+* **Cesta igualmente ponderada** dos mesmos ativos — isola *seleção* de
+  *alocação*.
+
+Resultado medido na carteira real, 364 dias:
+
+> A carteira ficou **3,3 p.p. abaixo do Bitcoin** e **11,2 p.p. acima da cesta
+> igual**.
+
+A leitura é específica: escolher esses ativos foi melhor que distribuir igual
+entre eles, mas o conjunto perdeu para simplesmente ter ficado em BTC.
+
+### 9.3 Signal engine removido, alertas no lugar (`src/alerts.py`)
+
+`signal_engine.py` e `backtest.py` foram **apagados** (seguem no histórico do
+git). Rebaixar não bastava: um indicador medido como anti-preditivo, ocupando
+uma aba e mudando a cor da tela, é passivo.
+
+No lugar entraram regras que afirmam algo verificável sobre o estado atual —
+concentração, drawdown, volatilidade, correlação média, cotação faltando, cache
+velho. Um teste estrutural (`test_nenhum_alerta_faz_previsao`) proíbe linguagem
+preditiva no texto dos alertas, para impedir a reincidência.
+
+Na carteira real, os alertas disparam com informação útil:
+
+```
+[!] Queda de 55% desde o pico — para voltar seria preciso subir 124%
+[~] BITCOIN é 75% da carteira — acima do limite de 50%
+[~] HHI em 0.58 — equivale a 1.7 ativos (são 5 no papel)
+```
+
+### 9.4 Base de conhecimento em uso (`src/knowledge.py`)
+
+`knowledge_base.json` existia desde o início e **nunca era lido** — só havia uma
+constante com o nome do arquivo. Agora alimenta a aba Carteira, e foi ampliado
+de 3 para 12 ativos, cobrindo toda a carteira real.
+
+### 9.5 Documentação
+
+`README_AUDITORIA.md` (800 linhas) foi apagado. Ele ainda documentava a fórmula
+antiga do score, um peso `γ=-0.15` que nunca existiu no código, e a linha "Bugs
+críticos: None". Documentação falsa ao lado de documentação correta é pior que
+documentação nenhuma.
+
+No lugar, um `README.md` que descreve o que o app faz, **o que ele não faz**, e
+como interpretar cada métrica.
+
+---
+
+## 10. Pendência conhecida
 
 O `data/history.csv` atual ainda contém os artefatos descritos em 2.3(b): 10
 linhas com `V=0` e um ponto em 259,12. Eles inflam o máximo drawdown de ~-32%

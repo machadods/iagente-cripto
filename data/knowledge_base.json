@@ -1,32 +1,122 @@
 {
   "bitcoin": {
-    "descricao": "Bitcoin é uma reserva de valor digital e o principal ativo do mercado cripto.",
+    "descricao": "Bitcoin é a primeira criptomoeda e funciona como reserva de valor digital, com emissão limitada a 21 milhões de unidades. É o ativo de maior capitalização e liquidez do mercado, e costuma ditar a direção geral das demais moedas.",
     "riscos": [
-      "Volatilidade",
-      "Regulação",
-      "Ciclos macro",
-      "Custódia/segurança"
+      "Volatilidade alta mesmo para o padrão de ativos de risco",
+      "Mudanças regulatórias em jurisdições relevantes",
+      "Ciclos macro — sensível a juros e liquidez global",
+      "Custódia: perda de chave privada é irreversível"
     ],
     "perfil": "Alta capitalização"
   },
   "ethereum": {
-    "descricao": "Ethereum é uma plataforma de smart contracts, base de muitos protocolos DeFi/NFT.",
+    "descricao": "Ethereum é a principal plataforma de contratos inteligentes, base da maior parte do ecossistema DeFi e de NFTs. Desde a migração para proof-of-stake, o ETH também pode ser usado em staking.",
     "riscos": [
-      "Taxas (gas)",
-      "Mudanças de protocolo",
-      "Concorrência L1/L2",
-      "Volatilidade"
+      "Concorrência de outras L1 e de soluções L2",
+      "Taxas de rede (gas) variáveis em congestionamento",
+      "Mudanças de protocolo com impacto econômico",
+      "Volatilidade alta"
     ],
     "perfil": "Alta capitalização"
   },
   "solana": {
-    "descricao": "Solana foca em alta performance e baixo custo, com ecossistema DeFi e apps.",
+    "descricao": "Solana prioriza alto desempenho e custo baixo por transação, com ecossistema ativo em DeFi, NFTs e pagamentos. A arquitetura processa transações em paralelo, diferente do modelo do Ethereum.",
     "riscos": [
-      "Centralização relativa",
-      "Eventos de rede",
-      "Volatilidade",
-      "Risco de execução"
+      "Histórico de interrupções de rede",
+      "Centralização relativa de validadores",
+      "Concorrência direta com Ethereum e L2",
+      "Volatilidade acima da média do setor"
     ],
     "perfil": "Alta volatilidade"
+  },
+  "kusama": {
+    "descricao": "Kusama é a rede canário do Polkadot: usada para testar em produção, com valor real, atualizações que depois vão para a rede principal. Tem governança mais rápida e tolerância maior a instabilidade.",
+    "riscos": [
+      "Experimental por design — mudanças frequentes e agressivas",
+      "Liquidez menor que a das moedas de maior capitalização",
+      "Dependente da adoção do ecossistema Polkadot",
+      "Volatilidade muito alta"
+    ],
+    "perfil": "Experimental / baixa capitalização"
+  },
+  "avalanche-2": {
+    "descricao": "Avalanche é uma plataforma de contratos inteligentes com foco em finalização rápida e sub-redes customizáveis, o que permite a empresas rodarem cadeias próprias compatíveis com a EVM.",
+    "riscos": [
+      "Concorrência intensa entre L1 compatíveis com EVM",
+      "Concentração da atividade em poucas sub-redes",
+      "Dependência de incentivos para reter liquidez",
+      "Volatilidade alta"
+    ],
+    "perfil": "Alta volatilidade"
+  },
+  "cardano": {
+    "descricao": "Cardano é uma plataforma de contratos inteligentes com desenvolvimento orientado a revisão acadêmica e entregas em fases. Usa proof-of-stake desde o início.",
+    "riscos": [
+      "Ritmo de entrega historicamente lento",
+      "Ecossistema DeFi menor que o de concorrentes diretos",
+      "Concorrência de plataformas mais estabelecidas",
+      "Volatilidade alta"
+    ],
+    "perfil": "Alta capitalização"
+  },
+  "ripple": {
+    "descricao": "XRP é o ativo nativo do XRP Ledger, voltado a liquidação de pagamentos transfronteiriços com custo baixo e confirmação em segundos.",
+    "riscos": [
+      "Exposição direta a decisões regulatórias",
+      "Concentração relevante de oferta",
+      "Dependência da adoção por instituições financeiras",
+      "Volatilidade alta"
+    ],
+    "perfil": "Alta capitalização"
+  },
+  "polkadot": {
+    "descricao": "Polkadot conecta blockchains independentes (parachains) por meio de uma cadeia central que fornece segurança compartilhada e interoperabilidade.",
+    "riscos": [
+      "Modelo de parachains é complexo e mudou ao longo do tempo",
+      "Adoção dependente do sucesso das parachains",
+      "Concorrência de outras soluções de interoperabilidade",
+      "Volatilidade alta"
+    ],
+    "perfil": "Média capitalização"
+  },
+  "chainlink": {
+    "descricao": "Chainlink é a principal rede de oráculos, responsável por levar dados externos (preços, eventos) para dentro de contratos inteligentes. É infraestrutura usada por boa parte do DeFi.",
+    "riscos": [
+      "Receita atrelada à atividade do DeFi",
+      "Concorrência de oráculos alternativos",
+      "Risco técnico de manipulação de fontes de dados",
+      "Volatilidade alta"
+    ],
+    "perfil": "Média capitalização"
+  },
+  "dogecoin": {
+    "descricao": "Dogecoin nasceu como paródia e se sustenta principalmente por comunidade e visibilidade pública. Não tem limite de emissão nem roteiro técnico comparável ao de plataformas de contratos.",
+    "riscos": [
+      "Preço fortemente influenciado por atenção pública e figuras individuais",
+      "Emissão ilimitada — inflação contínua da oferta",
+      "Sem caso de uso técnico diferenciado",
+      "Volatilidade extrema"
+    ],
+    "perfil": "Especulativo"
+  },
+  "tether": {
+    "descricao": "USDT é uma stablecoin com paridade pretendida de 1:1 com o dólar americano, mantida por reservas declaradas pela emissora. Usada principalmente como caixa e par de negociação.",
+    "riscos": [
+      "Risco de crédito da emissora e composição das reservas",
+      "Exposição regulatória",
+      "Perda temporária de paridade em estresse de mercado",
+      "Não rende juros por si só"
+    ],
+    "perfil": "Stablecoin"
+  },
+  "usd-coin": {
+    "descricao": "USDC é uma stablecoin lastreada em dólar, emitida pela Circle, com reservas auditadas periodicamente e mantidas majoritariamente em títulos públicos de curto prazo.",
+    "riscos": [
+      "Risco de crédito da emissora e dos bancos custodiantes",
+      "Exposição regulatória",
+      "Perda temporária de paridade em estresse bancário",
+      "Não rende juros por si só"
+    ],
+    "perfil": "Stablecoin"
   }
 }

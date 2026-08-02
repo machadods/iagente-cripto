@@ -51,6 +51,7 @@ def ensure_data_dir() -> Path:
 # Arquivos de dados
 # -----------------------------------------------------------------------------
 PORTFOLIO_FILENAME = "portfolio.json"
+TRANSACTIONS_FILENAME = "transactions.csv"
 HISTORY_FILENAME = "history.csv"
 ASSET_HISTORY_FILENAME = "asset_history.csv"
 USAGE_STATS_FILENAME = "usage_stats.json"
@@ -119,10 +120,20 @@ BASE_CURRENCY = "usd"
 SUPPORTED_CURRENCIES = ("usd", "brl", "eur", "gbp", "jpy", "cad", "aud", "btc", "eth")
 
 # -----------------------------------------------------------------------------
-# Signal engine
+# Alertas
+#
+# Limiares de atenção sobre o estado ATUAL da carteira. Nenhum deles tenta
+# antecipar preço: substituíram o antigo signal engine, que foi medido como
+# anti-preditivo (correlação de postos -0,24 em 30 dias) e removido.
 # -----------------------------------------------------------------------------
-SIGNAL_BEARISH_THRESHOLD = float(os.getenv("SIGNAL_BEARISH_THRESHOLD", "-2"))
-SIGNAL_OPPORTUNITY_THRESHOLD = float(os.getenv("SIGNAL_OPPORTUNITY_THRESHOLD", "2"))
+# Peso máximo de um único ativo antes de avisar.
+ALERT_SINGLE_ASSET_LIMIT = float(os.getenv("ALERT_SINGLE_ASSET_LIMIT", "0.5"))
+# HHI de 0,4 equivale a ~2,5 ativos efetivos.
+ALERT_HHI_LIMIT = float(os.getenv("ALERT_HHI_LIMIT", "0.4"))
+ALERT_DRAWDOWN_LIMIT = float(os.getenv("ALERT_DRAWDOWN_LIMIT", "-0.3"))
+# 100% a.a. é o normal de cripto; acima disso vale registrar.
+ALERT_VOLATILITY_LIMIT = float(os.getenv("ALERT_VOLATILITY_LIMIT", "1.0"))
+ALERT_CORRELATION_LIMIT = float(os.getenv("ALERT_CORRELATION_LIMIT", "0.8"))
 
 # -----------------------------------------------------------------------------
 # Métricas de risco
