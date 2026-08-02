@@ -86,7 +86,7 @@ def get_news_headlines(
 
     try:
         response = http.get(
-            url, timeout=timeout, headers={"User-Agent": "IACrypto/5.0 (+RSS reader)"}
+            url, timeout=timeout, headers={"User-Agent": "IACrypto (+RSS reader)"}
         )
         response.raise_for_status()
         content = response.content

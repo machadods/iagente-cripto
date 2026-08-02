@@ -108,7 +108,7 @@ class TestRender:
         assert rotulos == ["Carteira", "Risco", "Notícias", "Sinal", "Chat"]
 
     def test_titulo(self, sem_rede, com_carteira):
-        assert "IACrypto 5.0" in run().title[0].value
+        assert "IACrypto" in run().title[0].value
 
 
 class TestFalhaDeRede:

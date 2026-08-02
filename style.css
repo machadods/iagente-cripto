@@ -1,5 +1,5 @@
 /* =============================================================================
-   IACrypto 5.0 — estilos
+   IACrypto — estilos
    =============================================================================
 
    Divisão de responsabilidades:
@@ -173,4 +173,44 @@ button[kind="primary"]:active {
 [data-testid="stExpander"] {
     border-radius: 8px;
     padding: 8px;
+}
+
+/* =============================================================================
+   TICKER DE MÉTRICAS
+   Classes próprias, sem acoplamento. O `streamlit_app.py` só emite o markup.
+   ============================================================================= */
+
+.quant-ticker {
+    overflow: hidden;
+    white-space: nowrap;
+    background: transparent;
+    padding: 12px 0;
+    border-radius: 8px;
+    color: var(--iac-text);
+}
+
+.quant-ticker-inner {
+    display: inline-block;
+    font-size: 22px;
+    animation: quant_scroll 25s linear infinite;
+}
+
+.quant-ticker-inner span {
+    margin-right: 60px;
+}
+
+.quant-ticker-inner b {
+    color: var(--iac-accent);
+}
+
+@keyframes quant_scroll {
+    0%   { transform: translateX(0%); }
+    100% { transform: translateX(-50%); }
+}
+
+/* Respeita quem pediu menos movimento no sistema operacional. */
+@media (prefers-reduced-motion: reduce) {
+    .quant-ticker-inner {
+        animation: none;
+    }
 }

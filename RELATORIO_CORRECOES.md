@@ -1,4 +1,4 @@
-# Relatório de Auditoria e Correções — IACrypto 5.0
+# Relatório de Auditoria e Correções — IACrypto
 
 **Data:** 1 de agosto de 2026
 **Resultado:** 27 defeitos corrigidos, 412 testes automatizados, 97% de cobertura

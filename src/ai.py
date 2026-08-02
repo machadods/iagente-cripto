@@ -173,7 +173,7 @@ def ask_ai(
     headers = {
         "Authorization": f"Bearer {settings.OPENROUTER_API_KEY}",
         "Content-Type": "application/json",
-        "X-Title": "IACrypto 5.0",
+        "X-Title": "IACrypto",
     }
 
     try:

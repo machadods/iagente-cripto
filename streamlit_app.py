@@ -1,4 +1,4 @@
-# streamlit_app.py — IACrypto 5.0
+# streamlit_app.py — IACrypto
 #
 # Filosofia:
 #   - Manter UX leve/original (Carteira + Notícias + Oportunidades + Chat)
@@ -25,7 +25,6 @@ from datetime import datetime  # noqa: E402
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
-import streamlit.components.v1 as components  # noqa: E402
 
 from config import settings  # noqa: E402
 from src import metrics_quant as mq  # noqa: E402
@@ -56,7 +55,7 @@ from src.signal_engine import compute_signal_breakdown, explain_signal  # noqa: 
 # -----------------------------------------------------------------------------
 # Config Streamlit
 # -----------------------------------------------------------------------------
-st.set_page_config(page_title="IACrypto 5.0", layout="wide")
+st.set_page_config(page_title="IACrypto", layout="wide")
 
 DEV_MODE = False
 
@@ -99,7 +98,7 @@ if css_path.exists():
 else:
     st.warning("style.css não encontrado.")
 
-st.title("IACrypto 5.0 — Leve por fora, Quant por dentro")
+st.title("IACrypto — Leve por fora, Quant por dentro")
 
 if DEV_MODE:
     st.markdown("### 🧪 Debug de Cenário")
@@ -496,32 +495,28 @@ with tab_wallet:
                 st.info("Sem dados suficientes para gerar gráfico.")
 
             # ---- Ticker animado ----
-            ticker_html = f"""
-            <span style='margin-right:60px;'>⇅ <b>dV/dt:</b> {fmt(vdot, '{:.6f}')} USD/s</span>
-            <span style='margin-right:60px;'>±∞ <b>Saldo:</b> ${V_usd:,.2f}</span>
-            <span style='margin-right:60px;'><b>ℌ:</b> {H:.4f}</span>
-            <span style='margin-right:60px;'><b>HHI:</b> {HHI:.4f}</span>
-            <span style='margin-right:60px;'><b>σ²:</b> {var_port:.6f}</span>
-            <span style='margin-right:60px;'><b>σ a.a.:</b> {fmt_pct(vol_annual)}</span>
-            <span style='margin-right:60px;'><b>MDD:</b> {fmt_pct(risk['max_drawdown'])}</span>
-            """
-            components.html(
-                f"""
-                <div style="overflow:hidden; white-space:nowrap; background:transparent;
-                            padding:12px 0; border-radius:8px; color:#fff;">
-                    <div style="display:inline-block; animation: quant_scroll 25s linear infinite;
-                                font-size:22px;">
-                        {ticker_html}{ticker_html}
-                    </div>
-                </div>
-                <style>
-                @keyframes quant_scroll {{
-                    0%   {{ transform: translateX(0%); }}
-                    100% {{ transform: translateX(-50%); }}
-                }}
-                </style>
-                """,
-                height=70,
+            # `st.html` em vez de `components.v1.html`: o segundo foi depreciado
+            # com remoção anunciada para depois de 2026-06-01. A troca também é
+            # melhor aqui — o ticker é HTML/CSS puro, sem JavaScript, então não
+            # precisa do iframe isolado (que exigia altura fixa e não herdava as
+            # variáveis de tema da página).
+            ticker_items = "".join(
+                f"<span>{label}</span>"
+                for label in (
+                    f"⇅ <b>dV/dt:</b> {fmt(vdot, '{:.6f}')} USD/s",
+                    f"±∞ <b>Saldo:</b> ${V_usd:,.2f}",
+                    f"<b>ℌ:</b> {H:.4f}",
+                    f"<b>HHI:</b> {HHI:.4f}",
+                    f"<b>σ²:</b> {var_port:.6f}",
+                    f"<b>σ a.a.:</b> {fmt_pct(vol_annual)}",
+                    f"<b>MDD:</b> {fmt_pct(risk['max_drawdown'])}",
+                )
+            )
+            # O conteúdo é duplicado para o loop da animação não ter emenda.
+            st.html(
+                '<div class="quant-ticker">'
+                f'<div class="quant-ticker-inner">{ticker_items}{ticker_items}</div>'
+                "</div>"
             )
 
             # ---- Explicação interativa das métricas ----

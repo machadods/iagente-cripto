@@ -1,4 +1,4 @@
-# README_AUDITORIA.md — IACrypto 5.0
+# README_AUDITORIA.md — IACrypto
 
 **Data da Auditoria:** 27 de março de 2026  
 **Versão:** 5.0
@@ -7,7 +7,7 @@
 
 ## 1. Visão Geral
 
-**IACrypto 5.0** é um agente financeiro para análise de portfólio de criptomoedas que combina uma interface leve (Streamlit) com um motor quantitativo robusto. O sistema mantém uma carteira de ativos digitais, monitora preços em tempo real via CoinGecko, calcula métricas avançadas de risco (entropia, HHI, volatilidade, velocidade), coleta notícias por RSS, e oferece chat opcional com IA (OpenRouter) para interpretação de dados. A filosofia é "leve por fora, quant por dentro": UX simples, mas com matemática sofisticada de portfólio por trás.
+**IACrypto** é um agente financeiro para análise de portfólio de criptomoedas que combina uma interface leve (Streamlit) com um motor quantitativo robusto. O sistema mantém uma carteira de ativos digitais, monitora preços em tempo real via CoinGecko, calcula métricas avançadas de risco (entropia, HHI, volatilidade, velocidade), coleta notícias por RSS, e oferece chat opcional com IA (OpenRouter) para interpretação de dados. A filosofia é "leve por fora, quant por dentro": UX simples, mas com matemática sofisticada de portfólio por trás.
 
 ---
 
@@ -31,36 +31,50 @@
 ### Estrutura de Pastas
 
 ```
-IACrypto_5.0/
+IACrypto/
 ├── streamlit_app.py           # Aplicação principal (UI + orquestração)
-├── style.css                  # Temas (bearish, opportunity, normal)
-├── requirements.txt           # Dependências
+├── style.css                  # Estrutura visual (consome variáveis --iac-*)
+├── pytest.ini                 # Configuração dos testes
+├── requirements.txt           # Dependências de execução
+├── requirements-dev.txt       # + dependências de teste
+│
+├── .streamlit/
+│   └── config.toml            # Tema base (API oficial do Streamlit)
 │
 ├── config/
-│   ├── settings.py            # Configurações (caminhos, chaves API, modelos)
-│   └── __pycache__/
+│   └── settings.py            # Fonte única de caminhos, TTLs e chaves
 │
 ├── src/                       # Motor quantitativo + utilidades
 │   ├── ai.py                  # Chat com IA (OpenRouter) — com limitador diário
-│   ├── analytics.py           # Métricas de portfólio (total value, alocações)
-│   ├── cache.py               # Sistema de cache com TTL (JSON)
-│   ├── history.py             # Série temporal (V_t) — persistência em CSV
+│   ├── analytics.py           # Agregação da carteira e gráfico de alocação
+│   ├── backtest.py            # Avaliação walk-forward do signal engine
+│   ├── cache.py               # Cache JSON com TTL e assinatura
+│   ├── coingecko.py           # Helpers compartilhados da API (headers, backoff)
+│   ├── history.py             # Série de sessão (V_t) em CSV
 │   ├── id_resolver.py         # Normalização de IDs CoinGecko (aliases)
-│   ├── metrics_quant.py       # Cálculos avançados (entropia, HHI, volatilidade, variância)
+│   ├── market_history.py      # Preço histórico real (/market_chart)
+│   ├── metrics_quant.py       # Entropia, HHI, volatilidade, VaR, Sharpe, drawdown
 │   ├── news.py                # Busca RSS de notícias (Google News)
-│   ├── portfolio.py           # Carregamento/salvamento de carteira (JSON)
-│   ├── prices.py              # Requisição à API CoinGecko
-│   ├── signal_engine.py       # Classificação de mercado (bearish/opportunity/normal)
-│   └── __pycache__/
+│   ├── portfolio.py           # Carga/gravação da carteira (JSON)
+│   ├── prices.py              # Cotação instantânea (/simple/price)
+│   ├── signal_engine.py       # Score normalizado do estado da carteira
+│   └── storage.py             # Escrita atômica e leitura tolerante a falha
+│
+├── tests/                     # 412 testes, 97% de cobertura
+├── tools/
+│   └── clean_history.py       # Remove artefatos de coleta do history.csv
 │
 └── data/                      # Persistência de dados
-    ├── portfolio.json         # Carteira atual {ativo: {quantidade, moeda, preço_entrada}}
-    ├── history.csv            # Série temporal [t (epoch), V (USD)]
-    ├── market_cache.json      # Cache de preços (TTL 300s)
-    ├── news_*.json            # Cache de notícias por ativo (TTL 600s)
-    ├── usage_stats.json       # Contador diário de chamadas IA
+    ├── portfolio.json         # Carteira {ativo: {quantidade, moeda, preço_entrada}}
+    ├── history.csv            # Série de sessão [t (epoch), V (USD)]
     ├── knowledge_base.json    # Base de conhecimento (descrições, riscos, perfis)
-    └── *_avalanche-2.json, etc.  # Caches individuais de notícias
+    │
+    │   # Abaixo: derivados, regenerados pelo app e fora do git
+    ├── market_cache.json      # Cache de cotação (TTL 300s)
+    ├── chart_*.json           # Cache do histórico de preço (TTL 6h)
+    ├── asset_history.csv      # Série de sessão por ativo
+    ├── news_*.json            # Cache de notícias por ativo (TTL 600s)
+    └── usage_stats.json       # Contador diário de chamadas IA
 ```
 
 ### Fluxo de Dados Principal
@@ -202,7 +216,7 @@ t,V
 2. **Renderização de UI** (4 tabs):
    ```
    st.set_page_config(layout="wide")
-   st.title("IACrypto 5.0 — Leve por fora, Quant por dentro")
+   st.title("IACrypto — Leve por fora, Quant por dentro")
    
    tab_wallet, tab_news, tab_signals, tab_chat = st.tabs([...])
    ```
@@ -793,4 +807,4 @@ elif st.button("👎 Não"):
 
 **Documento gerado:** 27 de março de 2026  
 **Versão:** 1.0 — Auditoria Técnica Completa  
-**Responsável:** Análise automatizada do projeto IACrypto 5.0
+**Responsável:** Análise automatizada do projeto IACrypto
