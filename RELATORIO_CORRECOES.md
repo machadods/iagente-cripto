@@ -1,8 +1,11 @@
 # Relatório de Auditoria e Correções — IACrypto 5.0
 
 **Data:** 1 de agosto de 2026
-**Escopo:** `IACrypto_5.0/IACrypto_5.0/` (versão mais recente)
-**Resultado:** 24 defeitos corrigidos, 370 testes automatizados, 97% de cobertura
+**Resultado:** 27 defeitos corrigidos, 412 testes automatizados, 97% de cobertura
+
+> **Segunda rodada.** A seção 8 documenta as melhorias estruturais aplicadas
+> depois da auditoria inicial: troca da fonte de dados de risco, validação
+> empírica do signal engine (que **falhou**) e desacoplamento do CSS.
 
 ---
 
@@ -355,7 +358,105 @@ python -m pytest tests/ --cov=src --cov=config --cov-report=term-missing
 
 ---
 
-## 7. Pendência conhecida
+## 8. Segunda rodada — melhorias estruturais
+
+### 8.1 Fonte do risco trocada por preço histórico real
+
+**O problema não era de implementação, era de origem do dado.** Todo o motor de
+risco rodava sobre `data/history.csv`: o valor da carteira anotado quando o
+usuário abria o app. Isso é uma série temporal de *comportamento de uso*, não de
+mercado. Eram 208 amostras cobrindo ~20 horas, com 83 pares separados por menos
+de 60 segundos.
+
+`src/market_history.py` busca `/coins/{id}/market_chart`: **366 pontos diários
+por ativo, cobrindo um ano**, de graça, uma chamada a cada 6 h.
+
+A reconstrução aplica as quantidades **atuais** aos preços passados. Isso não é
+o valor histórico da conta (as posições mudaram) e o módulo não finge que é — é
+a resposta para "como a alocação de hoje teria se comportado", que é justamente
+o que interessa para medir risco.
+
+Efeito nas métricas da carteira real:
+
+| Métrica | Snapshots de sessão | Preço histórico real |
+|---|---|---|
+| Volatilidade (a.a.) | 12,99% | **48,37%** |
+| CVaR 95% (1 dia) | -0,01% | **-6,07%** |
+| Máximo drawdown | -80,51% (artefato) | **-58,67%** |
+| Sharpe | 1,99 | **-0,98** |
+| Retorno do período | — | **-47,27%** |
+
+Repare que os números da coluna do meio não eram só imprecisos: eram
+*otimistas*. Sharpe de 1,99 contra o valor real de -0,98.
+
+A série de sessão continua existindo, mas restrita ao que ela mede bem: a
+velocidade `dV/dt` instantânea.
+
+### 8.2 O signal engine foi medido — e reprovou
+
+`src/backtest.py` faz avaliação **walk-forward**: em cada dia do histórico, o
+score é calculado usando apenas dados até aquele dia, e comparado com o retorno
+realizado no horizonte seguinte. Nenhuma informação do futuro entra no cálculo.
+
+Resultado sobre a carteira real, 349 observações de um ano:
+
+| Horizonte | Correlação score × retorno futuro | Leitura |
+|---|---|---|
+| 7 dias | -0,09 | sem poder preditivo |
+| 14 dias | -0,11 | sem poder preditivo |
+| 30 dias | **-0,24** | **negativa — aponta ao contrário** |
+
+E o achado mais direto: **o estado `opportunity` nunca ocorreu**, em nenhum dos
+349 dias. O limiar `+2` é inatingível na prática. O estado ao redor do qual a
+interface inteira foi construída — o tema amarelo, o alerta, o disparo da
+análise por IA — era código morto.
+
+Em 30 dias, períodos classificados como `bearish` foram seguidos de **-2,1%**,
+enquanto `normal` foi seguido de **-7,4%**. Ser classificado como pessimista era
+o melhor desfecho.
+
+**Consequência aplicada:** a aba "Oportunidades" virou "Sinal". Saiu a
+linguagem de previsão ("Possível oportunidade detectada"), entrou a descrição do
+estado atual — e o próprio resultado do backtest é exibido na interface, com as
+limitações explícitas (uma carteira, um período, sem custo de transação, sem
+teste fora da amostra).
+
+O score não foi removido: ele descreve o estado com honestidade. O que foi
+removido é a promessa de que ele antecipa algo.
+
+### 8.3 CSS desacoplado
+
+`style.css` caiu de **392 para 176 linhas** — o arquivo tinha o bloco inteiro
+duplicado, com a maioria das regras comentada.
+
+O tema dinâmico agora injeta **apenas variáveis CSS**, sem nenhum seletor. Antes
+eram 8 seletores acoplados a internals do Streamlit, incluindo
+`div[class^="css-"]`, que casa com nomes de classe gerados por hash e muda a
+cada release.
+
+| | Antes | Depois |
+|---|---|---|
+| Seletores internos no `streamlit_app.py` | 8 | 1 |
+| Linhas de `style.css` | 392 | 176 |
+| `div[class^="css-"]` | sim | removido |
+
+O que sobrou de acoplamento (`data-testid`) está concentrado no topo do
+`style.css`, com aviso: se um upgrade do Streamlit quebrar o visual, é nesse
+arquivo que se procura, e em nenhum outro.
+
+### 8.4 Repositório reorganizado
+
+O git rastreava a **v1** na raiz (`src/app.py`, `data/streamlit_app.py`) enquanto
+o código 5.0 vivia fora do controle de versão, em `IACrypto_5.0/IACrypto_5.0/`.
+O repositório versionava o código morto e ignorava o vivo.
+
+O 5.0 passou a ocupar a raiz, o aninhamento duplo acabou, e a v1 continua
+recuperável no commit `4832031`. O trabalho foi dividido em 8 commits temáticos
+na branch `auditoria-5.0`.
+
+---
+
+## 9. Pendência conhecida
 
 O `data/history.csv` atual ainda contém os artefatos descritos em 2.3(b): 10
 linhas com `V=0` e um ponto em 259,12. Eles inflam o máximo drawdown de ~-32%
