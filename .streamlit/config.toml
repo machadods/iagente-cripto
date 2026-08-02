@@ -1,0 +1,20 @@
+# API oficial de tema do Streamlit.
+#
+# Tudo que puder ser configurado aqui deve ser configurado aqui: este arquivo é
+# contrato público e não quebra entre releases, ao contrário dos seletores
+# `data-testid` usados no style.css.
+#
+# O tema dinâmico (bearish / normal / faixa alta) NÃO cabe aqui — config.toml é
+# estático, lido na inicialização. Aquilo continua em CSS, mas reduzido a
+# variáveis (ver o topo do style.css).
+
+[theme]
+base = "dark"
+primaryColor = "#00ff99"
+backgroundColor = "#04120c"
+secondaryBackgroundColor = "#0b1913"
+textColor = "#d7ffe9"
+font = "sans-serif"
+
+[browser]
+gatherUsageStats = false

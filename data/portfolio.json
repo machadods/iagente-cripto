@@ -6,5 +6,18 @@
   "solana": {
     "quantity": 1.9,
     "currency": "brl"
+  },
+  "ethereum": {
+    "quantity": 0.06663903,
+    "currency": "brl"
+  },
+  "kusama": {
+    "quantity": 4.46577818,
+    "currency": "brl"
+
+  },
+  "avalanche-2": {
+    "quantity": 3.597569776,
+    "currency": "brl"
   }
 }

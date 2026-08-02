@@ -1,0 +1,32 @@
+{
+  "bitcoin": {
+    "descricao": "Bitcoin é uma reserva de valor digital e o principal ativo do mercado cripto.",
+    "riscos": [
+      "Volatilidade",
+      "Regulação",
+      "Ciclos macro",
+      "Custódia/segurança"
+    ],
+    "perfil": "Alta capitalização"
+  },
+  "ethereum": {
+    "descricao": "Ethereum é uma plataforma de smart contracts, base de muitos protocolos DeFi/NFT.",
+    "riscos": [
+      "Taxas (gas)",
+      "Mudanças de protocolo",
+      "Concorrência L1/L2",
+      "Volatilidade"
+    ],
+    "perfil": "Alta capitalização"
+  },
+  "solana": {
+    "descricao": "Solana foca em alta performance e baixo custo, com ecossistema DeFi e apps.",
+    "riscos": [
+      "Centralização relativa",
+      "Eventos de rede",
+      "Volatilidade",
+      "Risco de execução"
+    ],
+    "perfil": "Alta volatilidade"
+  }
+}

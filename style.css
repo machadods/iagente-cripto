@@ -1,0 +1,176 @@
+/* =============================================================================
+   IACrypto 5.0 — estilos
+   =============================================================================
+
+   Divisão de responsabilidades:
+
+   1. `.streamlit/config.toml`  -> cores base, fonte, raio de borda.
+      É a API oficial de tema do Streamlit. Não quebra entre releases.
+      Tudo que puder ser feito lá deve ser feito lá.
+
+   2. Este arquivo -> estrutura e detalhes que o config.toml não cobre.
+      Consome variáveis CSS (`--iac-*`) em vez de cores fixas.
+
+   3. `streamlit_app.py` -> injeta APENAS os valores das variáveis, conforme o
+      estado do sinal (bearish / normal / faixa alta). Nenhum seletor lá.
+
+   -----------------------------------------------------------------------------
+   AVISO DE ACOPLAMENTO
+
+   Os seletores `[data-testid="st*"]` são detalhes internos do Streamlit, não
+   uma API pública. Eles podem mudar sem aviso e o efeito é silencioso: a página
+   fica feia, não dá erro.
+
+   Eles estão concentrados aqui de propósito — se algo quebrar depois de um
+   upgrade, é neste arquivo que se procura, e em nenhum outro lugar. A versão
+   anterior tinha esses seletores espalhados entre o CSS e o Python, incluindo
+   `div[class^="css-"]`, que casa com nomes de classe gerados por hash e muda a
+   cada release do Streamlit. Esse foi removido.
+   ============================================================================= */
+
+:root {
+    /* Defaults. `streamlit_app.py` sobrescreve conforme o estado do sinal. */
+    --iac-bg: #04120c;
+    --iac-panel: #0f231b;
+    --iac-accent: #00ff88;
+    --iac-text: #d7ffe9;
+    --iac-border: #00ff99;
+    --iac-border-soft: rgba(0, 255, 140, 0.2);
+    --iac-radius: 12px;
+}
+
+/* =============================================================================
+   CROMO DA PÁGINA
+   ============================================================================= */
+
+/* O app é de tela cheia; o header e o menu do Streamlit não agregam aqui. */
+header[data-testid="stHeader"] {
+    display: none;
+}
+
+#MainMenu,
+footer {
+    visibility: hidden;
+}
+
+[data-testid="stAppViewContainer"] {
+    background: var(--iac-bg);
+    color: var(--iac-text);
+    font-family: 'Orbitron', 'Segoe UI', sans-serif;
+    font-size: 16px;
+}
+
+.block-container {
+    padding-top: 2rem;
+}
+
+hr {
+    border-color: var(--iac-border-soft);
+}
+
+/* =============================================================================
+   MÉTRICAS
+   ============================================================================= */
+
+[data-testid="stMetric"] {
+    background: var(--iac-panel);
+    border: 1px solid var(--iac-border);
+    border-radius: 14px;
+    padding: 18px;
+    color: var(--iac-text);
+}
+
+[data-testid="stMetricValue"] {
+    color: var(--iac-accent);
+    font-size: 30px;
+    font-weight: 700;
+}
+
+/* =============================================================================
+   TABELAS
+   ============================================================================= */
+
+[data-testid="stDataFrame"] {
+    border-radius: var(--iac-radius);
+    overflow: hidden;
+}
+
+[data-testid="stDataFrame"] th {
+    font-weight: 600;
+    color: var(--iac-accent);
+}
+
+[data-testid="stDataFrame"] td {
+    color: var(--iac-text);
+}
+
+/* Tabela própria, renderizada via df.to_html(classes="custom-table").
+   Sem acoplamento nenhum: a classe é nossa. */
+.custom-table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.custom-table th,
+.custom-table td {
+    padding: 8px 10px;
+    text-align: left;
+    border-bottom: 1px solid var(--iac-border-soft);
+}
+
+.custom-table th {
+    color: var(--iac-accent);
+    font-weight: 600;
+}
+
+.custom-table td {
+    color: var(--iac-text);
+}
+
+/* =============================================================================
+   CONTROLES
+   ============================================================================= */
+
+input,
+textarea {
+    background: var(--iac-panel);
+    color: var(--iac-text);
+    border: 1px solid var(--iac-border);
+    border-radius: 8px;
+}
+
+[data-baseweb="select"] > div {
+    background: var(--iac-panel);
+    color: var(--iac-text);
+    border: 1px solid var(--iac-border);
+    border-radius: 8px;
+}
+
+div[data-baseweb="popover"] {
+    border-radius: var(--iac-radius);
+}
+
+div[role="option"] {
+    color: var(--iac-text);
+}
+
+button {
+    background: var(--iac-panel);
+    color: var(--iac-text);
+    border: 1px solid var(--iac-border);
+    border-radius: 10px;
+    transition: all 0.15s ease;
+}
+
+button[kind="primary"] {
+    font-weight: 600;
+}
+
+button[kind="primary"]:active {
+    transform: translateY(2px);
+}
+
+[data-testid="stExpander"] {
+    border-radius: 8px;
+    padding: 8px;
+}
