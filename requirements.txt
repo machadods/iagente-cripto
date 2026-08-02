@@ -1,3 +1,12 @@
-requests
-python-dotenv
-streamlit
+# >=1.49: o app usa width="stretch"; use_container_width foi depreciado
+# com remocao anunciada para depois de 2025-12-31.
+streamlit>=1.49
+requests>=2.31
+python-dotenv>=1.0
+matplotlib>=3.7
+feedparser>=6.0
+# pandas e numpy eram importados diretamente pelo código mas não estavam
+# declarados aqui — o app só subia porque vinham como dependência transitiva
+# do Streamlit/matplotlib.
+pandas>=2.0
+numpy>=1.24
