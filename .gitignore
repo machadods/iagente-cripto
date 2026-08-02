@@ -1,5 +1,28 @@
-venv/
-.env
-portfolio.png
 __pycache__/
 *.pyc
+.env
+venv/
+.venv/
+
+# Caches e dados derivados (regenerados pelo app)
+data/cache.json
+data/market_cache.json
+data/news_*.json
+data/usage_stats.json
+data/asset_history.csv
+# Série histórica da CoinGecko: ~100 KB por ativo, refeita a cada 6 h.
+data/chart_*.json
+# Temporários da escrita atômica, caso um processo seja morto no meio.
+data/.*.tmp
+# Backup gerado por tools/clean_history.py
+data/*.bak
+
+# Despejo de código pré-auditoria; mantido em disco por conveniência, mas está
+# desatualizado e não deve ser confundido com a fonte.
+dump_iacrypto_analise.txt
+
+# Testes
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
