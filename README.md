@@ -1,10 +1,46 @@
-# IACrypto
+# 💹 IACrypto — Análise Quantitativa de Carteira Cripto
 
-Painel de análise de carteira de criptomoedas. Interface leve (Streamlit) com
-motor quantitativo por baixo: preço histórico real, métricas de risco, livro-razão
-de transações e comparação com benchmark.
+Painel de análise de portfólio de criptomoedas. Interface leve (Streamlit) com
+motor quantitativo por baixo: preço histórico real, métricas de risco,
+livro-razão de transações e comparação com benchmark.
 
 Roda inteiro com APIs gratuitas e sem cadastro. A IA é opcional.
+
+---
+
+## Contexto
+
+O mercado de cripto é saturado de ferramentas que prometem sinais de compra e
+venda. O IACrypto vai na direção oposta: ele mede o que **já aconteceu** com a
+sua carteira, com rigor, e diz o que não sabe.
+
+A tese é que o investidor pessoa física raramente tem resposta para as
+perguntas que decidem alguma coisa:
+
+- Quanto eu **realmente** paguei, somando todas as compras?
+- Quanto do meu resultado já foi **realizado** e quanto ainda é papel?
+- Minha carteira está **concentrada** sem eu ter decidido isso?
+- Eu fui melhor ou pior do que simplesmente **ter comprado Bitcoin**?
+
+Nenhuma dessas exige prever o futuro. Todas exigem dado correto e conta certa.
+
+## Caso de uso
+
+**Problema:** quem investe em cripto costuma não ter visão consolidada da
+carteira, nem base de custo confiável, nem referência para julgar o próprio
+desempenho.
+
+**Fluxo típico:**
+
+1. Registrar compras e vendas na aba **Transações** — as posições são derivadas
+   daí, não digitadas.
+2. Consultar risco e concentração na aba **Risco**.
+3. Comparar com Bitcoin e com uma cesta igualmente ponderada na aba
+   **Comparação**.
+4. Opcionalmente, pedir à IA para interpretar os números já calculados.
+
+**Persona e tom:** analítico e direto. O app não usa linguagem de urgência, não
+colore a tela conforme o humor do mercado e não sugere operações.
 
 ---
 
@@ -29,11 +65,53 @@ Isto importa tanto quanto a lista acima:
 - **Não é multiusuário.** Uma carteira, sem autenticação, dados locais.
 
 Uma versão anterior tinha um "engine de oportunidades" que classificava a
-carteira e sugeria momentos favoráveis. Ele foi medido contra um ano de preço
-real e reprovou — correlação de postos **-0,24** em 30 dias, ou seja, apontava
-ao contrário, e o estado "oportunidade" nunca ocorreu em 349 observações. Foi
-removido em vez de maquiado. O histórico está em
-[RELATORIO_CORRECOES.md](RELATORIO_CORRECOES.md).
+carteira e sinalizava momentos favoráveis. Ele foi medido contra um ano de
+preço real e **reprovou**: correlação de postos **−0,24** no horizonte de 30
+dias — ou seja, apontava ao contrário — e o estado "oportunidade" nunca ocorreu
+em 349 observações. Foi removido em vez de maquiado.
+
+O registro completo está em [RELATORIO_CORRECOES.md](RELATORIO_CORRECOES.md).
+
+---
+
+## Arquitetura
+
+**Entrada**
+- `data/transactions.csv` — livro-razão (fonte de verdade das posições)
+- CoinGecko `/simple/price` — cotação atual
+- CoinGecko `/market_chart` — 1 ano de preço diário por ativo
+- Google News RSS — manchetes
+
+**Processamento**
+- Consolidação por **custo médio ponderado** (método da Receita Federal)
+- Reconstrução da série histórica de valor com as posições de cada data
+- Métricas de estrutura (entropia, HHI, nº efetivo de ativos, variância)
+- Métricas temporais (volatilidade anualizada, drawdown, VaR/CVaR, Sharpe,
+  Sortino, Calmar, TWR, MWR)
+- Comparação contra benchmarks normalizados na mesma base
+
+**Saída**
+- Painel com posições, risco, comparação e avisos
+- Gráficos de alocação, drawdown e desempenho relativo
+- Interpretação opcional por LLM, restrita aos dados já calculados
+
+**Segurança do dado:** a IA recebe apenas números que o app já computou. Ela não
+calcula métrica, não busca preço e é instruída a não inventar valor nem
+recomendar operação. Falha de rede degrada para cache antigo em vez de derrubar
+a página.
+
+---
+
+## Base de conhecimento
+
+| Arquivo | Conteúdo |
+|---|---|
+| `data/transactions.csv` | Compras e vendas — deriva posições, custo médio e PnL |
+| `data/portfolio.json` | Moeda de exibição por ativo (e carteira, no modo sem livro-razão) |
+| `data/knowledge_base.json` | Contexto editorial por ativo: descrição, riscos, perfil |
+| `data/chart_*.json` | Cache do histórico de preço (6 h) |
+| `data/market_cache.json` | Cache de cotação (5 min) |
+| `data/history.csv` | Log de sessão — **não** alimenta nenhuma métrica de risco |
 
 ---
 
@@ -59,22 +137,8 @@ Copie `.env.example` para `.env`. Tudo é opcional:
 | `COINGECKO_API_KEY` | Chave Demo gratuita: eleva o limite de requisições. |
 | `IACRYPTO_DATA_DIR` | Move a pasta de dados. |
 
-Os limiares de alerta, TTLs de cache e horizonte histórico também são
+Limiares de alerta, TTLs de cache e horizonte histórico também são
 configuráveis — veja `.env.example`.
-
----
-
-## Como usar
-
-**1. Registre suas transações** (aba Transações). As posições são *derivadas*
-delas; você não digita saldo. Já tem uma carteira cadastrada? Existe um botão
-para migrar.
-
-**2. Consulte o risco** (aba Risco). Métricas calculadas sobre um ano de preço
-real da CoinGecko, em base diária.
-
-**3. Compare** (aba Comparação). `-30%` isolado não diz nada. Contra Bitcoin e
-contra a cesta igual, diz.
 
 ---
 
@@ -111,20 +175,6 @@ distinção é proposital.
 
 ---
 
-## Fontes de dados
-
-| Fonte | Uso | Custo | Cache |
-|---|---|---|---|
-| CoinGecko `/simple/price` | Cotação atual | grátis | 5 min |
-| CoinGecko `/market_chart` | 1 ano de preço diário | grátis | 6 h |
-| Google News RSS | Manchetes | grátis | 10 min |
-| OpenRouter | Chat (opcional) | pago | limite diário |
-
-O cache existe para respeitar o limite gratuito da CoinGecko (100 req/min).
-Falha de rede degrada para o cache antigo em vez de derrubar a página.
-
----
-
 ## Estrutura
 
 ```
@@ -145,7 +195,7 @@ src/
   cache.py            # Cache com TTL e assinatura
   storage.py          # Escrita atômica
   coingecko.py        # Helpers de API compartilhados
-  history.py          # Log de sessão (não alimenta risco)
+  history.py          # Log de sessão
 tests/                # 504 testes
 tools/clean_history.py
 ```
@@ -155,21 +205,26 @@ desenha.
 
 ---
 
-## Testes
+## Testes e avaliação
 
 ```bash
 pip install -r requirements-dev.txt
 python -m pytest tests/ -q
 ```
 
-Nenhum teste faz requisição de rede e nenhum toca a pasta `data/` real — uma
-fixture `autouse` redireciona tudo para um diretório temporário.
+**504 testes, 96% de cobertura.** Nenhum faz requisição de rede e nenhum toca a
+pasta `data/` real — uma fixture `autouse` redireciona tudo para um diretório
+temporário.
 
-Cobertura:
+Critérios que a suíte cobre explicitamente:
 
-```bash
-python -m pytest tests/ --cov=src --cov=config --cov-report=term-missing
-```
+- **Precisão das métricas** — cada fórmula tem teste com valor conhecido.
+- **Honestidade do resultado** — `None` quando falta dado, nunca `0.0` disfarçado.
+- **Resiliência** — API fora do ar, JSON corrompido, pasta ausente, rate limit.
+- **Ausência de previsão** — um teste estrutural falha se qualquer alerta usar
+  linguagem preditiva.
+- **Ausência de vazamento no backtest** — ruído puro não pode produzir
+  correlação alta.
 
 ---
 
@@ -179,9 +234,41 @@ python -m pytest tests/ --cov=src --cov=config --cov-report=term-missing
 - **Preços em USD.** Outras moedas são só exibição; o motor calcula em dólar.
 - **Sem staking, airdrops ou taxas de rede** no livro-razão — apenas compra e venda.
 - **Custo médio, não FIFO.** Correto no Brasil; diferente em outras jurisdições.
-- A **série projetada** (usada quando não há livro-razão) aplica as quantidades
-  atuais a preços passados. Responde "como a alocação de hoje teria se
-  comportado", não "quanto eu tinha". Com livro-razão, o app usa a série real.
+- Sem livro-razão, o app usa uma **série projetada** — quantidades atuais
+  aplicadas a preços passados. Responde "como a alocação de hoje teria se
+  comportado", não "quanto eu tinha".
+
+---
+
+## Pitch
+
+Todo aplicativo de cripto promete a mesma coisa: sinais, oportunidades, o
+momento certo de comprar. O IACrypto nasceu tentando fazer isso — e o indicador
+foi testado contra um ano de dados reais. Ele errava. Pior: errava de forma
+sistemática, apontando na direção oposta do que acontecia depois.
+
+O indicador foi apagado. O que sobrou é a parte que funciona.
+
+Porque a pergunta que realmente importa não é "o que vai acontecer". É: **eu
+estou indo bem?** E essa quase ninguém responde direito. O investidor sabe o
+saldo, mas não sabe quanto pagou. Vê que caiu 30%, mas não sabe se o mercado caiu
+40%. Tem cinco moedas e acha que está diversificado, sem perceber que três quartos
+do dinheiro estão em uma só.
+
+O IACrypto responde exatamente isso. Ele reconstrói o custo real a partir das suas
+transações, mede risco com preço histórico de verdade — drawdown, VaR, Sortino — e
+coloca o seu resultado lado a lado com o de ter simplesmente comprado Bitcoin e
+não ter feito mais nada.
+
+Às vezes a resposta é desconfortável. Numa carteira real analisada durante o
+desenvolvimento, o painel antigo exibia Sharpe de 1,99; o cálculo correto era
+**−0,97**, com 75% do patrimônio num único ativo e desempenho abaixo do BTC.
+Nenhuma dessas informações estava visível antes.
+
+É esse o produto: não um consultor que adivinha o mercado, mas um instrumento que
+mede sem lisonjear. Em um setor onde quase toda ferramenta tem incentivo para
+empolgar o usuário, um painel que insiste em dizer a verdade — inclusive quando a
+verdade é ruim — é o diferencial.
 
 ---
 
